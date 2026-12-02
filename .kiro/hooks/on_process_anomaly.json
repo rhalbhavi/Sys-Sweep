@@ -1,0 +1,26 @@
+{
+  "name": "on_process_anomaly",
+  "version": "1.0.0",
+  "description": "Creates short, beginner-friendly explanations and suggests a parent-program fix when a zombie, orphan, leaking, or rogue process is detected.",
+  "triggers": [
+    "process.zombie.detected",
+    "process.leaking.detected",
+    "process.rogue.detected",
+    "process.orphan.detected"
+  ],
+  "actions": [
+    {
+      "type": "generate_epitaph",
+      "plain_english": true,
+      "include_parent_pid": true
+    },
+    {
+      "type": "suggest_remediation",
+      "options": ["repair_and_patch", "kill", "isolate"]
+    },
+    {
+      "type": "append_crypt_log",
+      "channel": "crypt"
+    }
+  ]
+}

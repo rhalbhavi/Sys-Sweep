@@ -1,0 +1,18 @@
+<div align="center">
+  
+  ## Sys Sweep watches your system and hunts the rogues, leaks, zombies, and orphans.
+
+</div>
+
+
+
+
+
+
+
+
+
+Initially kept Spawn process buttons for testing.
+<img width="374" height="89" alt="image" src="https://github.com/user-attachments/assets/d54edcb7-d46b-4ae1-8fd0-180e6c46720e" />
+
+<img width="1446" height="900" alt="image" src="https://github.com/user-attachments/assets/0c282955-b576-4b1d-9a33-d0c8da39b6e9" />

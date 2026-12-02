@@ -1,0 +1,13 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+build/
+.env
+.env.*
+__pycache__/
+*.pyc
+target/
+
+# IMPORTANT: Never ignore .kiro or its subdirectories so hackathon judges can inspect them
+!.kiro/
+!.kiro/**

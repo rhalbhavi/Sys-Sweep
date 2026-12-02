@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sys Sweep | Process Monitoring Daemon</title>
+
+  <!-- Google Fonts: Varela Round (UI), Quintessential (Modal Section Headers) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- React & ReactDOM (UMD) + Babel -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // Default Mock Process Dataset with Sub-categories
+    const INITIAL_PROCESSES = [
+      { id: '1038', name: 'node_api_v2.js', type: 'healthy', category: 'App/Worker', cpu: 14, mem: 42, parent: 'systemd (PID #1)', time: '04:12:10', bio: 'Answers app requests normally and reuses connections to respond quickly.' },
+      { id: '611', name: 'legacy_worker.bin', type: 'dead', category: 'App/Worker', cpu: 0, mem: 0, parent: 'systemd (PID #1)', time: '08:24:16', epitaph: 'Finished its scheduled task and was safely removed from the process list.' },
+      { id: '912', name: 'worker_reaper.py', type: 'zombie', category: 'Container', cpu: 0, mem: 12, parent: 'python_main.py (PID #802)', time: '01:45:22', epitaph: 'This process finished its work, but its parent has not cleared its record. It remains on the list until the parent does.' },
+      { id: '704', name: 'java_backend.jar', type: 'leaking', category: 'App/Worker', cpu: 89, mem: 412, parent: 'bash (PID #401)', time: '06:33:15', bio: 'Keeps using more memory without freeing it, which can slow down your computer.' },
+      { id: '902', name: 'unknown_miner_x', type: 'rogue', category: 'Security', cpu: 96, mem: 310, parent: 'cron (PID #112)', time: '00:19:40', bio: 'An unknown program started without approval and is using a lot of processing power on your computer.' },
+      { id: '4042', name: 'node_worker.js', type: 'orphan', category: 'App/Worker', cpu: 8, mem: 65, parent: 'init (PID #1)', time: '02:14:32', bio: 'Its parent stopped unexpectedly. The system took over the process, but no one is checking on it.' },
+      { id: '1205', name: 'redis_cache.service', type: 'healthy', category: 'Database', cpu: 3, mem: 88, parent: 'systemd (PID #1)', time: '12:00:00', bio: 'Stores app data and is working normally within its memory limits.' },
+      { id: '3109', name: 'cache_buffer.go', type: 'zombie', category: 'Net/Web', cpu: 0, mem: 8, parent: 'go_runner (PID #2900)', time: '00:42:11', epitaph: 'Finished its cache task, but its parent did not clear its record. It still appears in the process list.' }
+    ];
+    const MAX_REAPED_PROCESSES = 3;
+
+    function reapProcess(processes, processId) {
+      const lastReapedAt = processes.reduce(
+        (latest, process) => process.type === 'dead' ? Math.max(latest, process.reapedAt || 0) : latest,
+        0
+      );
+      const reapedAt = Math.max(Date.now(), lastReapedAt + 1);
+      const updatedProcesses = processes.map(process => process.id === processId
+        ? { ...process, type: 'dead', cpu: 0, memAtDeath: process.mem, mem: 0, reapedAt }
+        : process
+      );
+      const retainedDeadIds = new Set(
+        updatedProcesses
+          .filter(process => process.type === 'dead')
+          .sort((a, b) => (b.reapedAt || 0) - (a.reapedAt || 0))
+          .slice(0, MAX_REAPED_PROCESSES)
+          .map(process => process.id)
+      );
+
+      return updatedProcesses.filter(process => process.type !== 'dead' || retainedDeadIds.has(process.id));
+    }
+
+    // SVG Avatars matching Kiroween flat-vector aesthetic
+    const Avatars = {
+      ghost: (
+        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
+          <path d="M50 10C30 10 20 28 20 50V85C20 88 24 90 27 88L35 80L43 88C46 90 50 88 53 85L60 80L68 88C71 90 75 88 78 85V50C78 28 70 10 50 10Z" fill="#f8fafc" />
+          <ellipse cx="38" cy="42" rx="4.5" ry="7" fill="#0f172a" />
+          <ellipse cx="62" cy="42" rx="4.5" ry="7" fill="#0f172a" />
+          <ellipse cx="50" cy="54" rx="4" ry="5" fill="#f43f5e" opacity="0.6" />
+        </svg>
+      ),
+      zombie: (
+        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
+          <rect x="22" y="20" width="56" height="62" rx="14" fill="#a1e335" />
+          <rect x="18" y="40" width="8" height="14" rx="3" fill="#64748b" />
+          <rect x="74" y="40" width="8" height="14" rx="3" fill="#64748b" />
+          <ellipse cx="40" cy="48" rx="5.5" ry="7.5" fill="#0f172a" />
+          <ellipse cx="60" cy="48" rx="5.5" ry="7.5" fill="#0f172a" />
+          <path d="M36 68H64" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <path d="M30 20L40 28M70 20L60 28" stroke="#334155" strokeWidth="4" />
+        </svg>
+      ),
+      tombstone: (
+        <svg className="tombstone-avatar-svg" viewBox="0 0 100 100" fill="none">
+          <path d="M25 90V40C25 25 36 15 50 15C64 15 75 25 75 40V90H25Z" fill="#94a3b8" stroke="#475569" strokeWidth="4" />
+          <path d="M50 32V60M36 44H64" stroke="#475569" strokeWidth="5" strokeLinecap="round" />
+          <rect x="20" y="86" width="60" height="8" rx="2" fill="#64748b" />
+        </svg>
+      ),
+      skull: (
+        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
+          <circle cx="50" cy="45" r="30" fill="#f1f5f9" />
+          <rect x="36" y="66" width="28" height="18" rx="4" fill="#f1f5f9" />
+          <ellipse cx="38" cy="45" rx="7" ry="9" fill="#0f172a" />
+          <ellipse cx="62" cy="45" rx="7" ry="9" fill="#0f172a" />
+          <path d="M50 54L46 60H54L50 54Z" fill="#0f172a" />
+          <path d="M43 72V80M50 72V80M57 72V80" stroke="#0f172a" strokeWidth="2.5" />
+          <path d="M68 25C65 22 62 26 65 29" stroke="#38bdf8" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      ),
+      rogue: (
+        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
+          <rect x="25" y="25" width="50" height="55" rx="10" fill="#ec4899" />
+          <ellipse cx="40" cy="45" rx="5" ry="7" fill="#0f172a" />
+          <ellipse cx="60" cy="45" rx="5" ry="7" fill="#0f172a" />
+          <path d="M35 62Q50 72 65 62" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <path d="M30 20L42 27M70 20L58 27" stroke="#831843" strokeWidth="5" strokeLinecap="round" />
+        </svg>
+      )
+    };
+
+    // Metadata configuration per process state
+    const TYPE_META = {
+      healthy: {
+        label: 'HEALTHY',
+        badgeBg: 'bg-emerald-950 text-emerald-400 border-emerald-700',
+        border: 'border-emerald-500/40',
+        whyCare: 'A healthy process is behaving as expected, but its resource use can change over time.',
+        recommendedAction: 'No action is needed unless its CPU or memory use becomes unusual.'
+      },
+      zombie: {
+        label: 'zombie',
+        badgeBg: 'bg-lime-950 text-[#a1e335] border-lime-700',
+        border: 'border-[#a1e335]/50',
+        whyCare: 'A zombie has stopped running, but its parent has not cleared its record. Repeated zombies can point to a cleanup problem.',
+        recommendedAction: 'Check the parent process and its application. If zombie entries accumulate, investigate or restart the parent; the zombie itself cannot be stopped again.'
+      },
+      dead: { label: 'dead', badgeBg: 'bg-slate-900 text-slate-400 border-slate-700', border: 'border-slate-700' },
+      leaking: {
+        label: 'leaking',
+        badgeBg: 'bg-amber-950 text-[#fde68a] border-amber-700',
+        border: 'border-[#fde68a]/50',
+        whyCare: 'A process that keeps using memory without freeing it can leave less memory for other apps and slow the system down.',
+        recommendedAction: 'Watch its memory use and investigate the app. Update or restart it if the growth continues.'
+      },
+      orphan: {
+        label: 'orphan',
+        badgeBg: 'bg-purple-950 text-purple-300 border-purple-700',
+        border: 'border-purple-500/50',
+        whyCare: "Orphan processes aren't necessarily dangerous. However, unexpected ones may indicate an application didn't shut down correctly.",
+        recommendedAction: 'Investigate its purpose and resource usage before deciding whether intervention is necessary.'
+      },
+      rogue: {
+        label: 'rogue',
+        badgeBg: 'bg-pink-950 text-pink-300 border-pink-700',
+        border: 'border-pink-500/50',
+        whyCare: 'An unfamiliar process is not automatically harmful, but unexpected activity or high resource use may need a closer look.',
+        recommendedAction: 'Verify the program and where it came from. Isolate it while investigating, and stop it only if you confirm it is unsafe.'
+      }
+    };
+
+    const FILTER_CATEGORY_TYPES = {
+      ZOMBIES: 'zombie',
+      LEAKS: 'leaking',
+      ORPHANS: 'orphan',
+      ROGUES: 'rogue',
+      HEALTHY: 'healthy'
+    };
+    const FILTER_CATEGORY_LABELS = {
+      ROGUES: 'Rogue',
+      LEAKS: 'Leak',
+      ZOMBIES: 'Zombie',
+      ORPHANS: 'Orphan',
+      HEALTHY: 'Healthy'
+    };
+    const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web'];
+
+    const PROCESS_CHART_COLORS = {
+      healthy: '#34d399',
+      zombie: '#a1e335',
+      dead: '#94a3b8',
+      leaking: '#fde68a',
+      orphan: '#c095fc',
+      rogue: '#f9a8d4'
+    };
+
+    const scatterPointLabelsPlugin = {
+      id: 'scatterPointLabels',
+      afterDatasetsDraw(chart) {
+        if (chart.config.type !== 'scatter') return;
+
+        const { ctx, chartArea } = chart;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+        ctx.clip();
+        ctx.font = '8px "Varela Round", sans-serif';
+        ctx.fillStyle = chart.options.color;
+        ctx.textBaseline = 'bottom';
+
+        chart.data.datasets.forEach((dataset, datasetIndex) => {
+          const points = chart.getDatasetMeta(datasetIndex).data;
+          dataset.data.forEach((point, pointIndex) => {
+            const position = points[pointIndex].getProps(['x', 'y'], true);
+            const label = `${point.name} (PID #${point.id})`;
+            const maxWidth = chartArea.right - position.x - 6;
+            if (maxWidth > 12) ctx.fillText(label, position.x + 5, position.y - 4, maxWidth);
+          });
+        });
+
+        ctx.restore();
+      }
+    };
+
+    function buildProcessChartData(mode, processes) {
+      if (mode === 'scatter') {
+        return {
+          datasets: Object.keys(TYPE_META).map(type => ({
+            label: TYPE_META[type].label,
+            data: processes
+              .filter(process => process.type === type)
+              .map(process => ({
+                x: process.cpu,
+                y: process.mem,
+                name: process.name,
+                id: process.id,
+                time: process.time
+              })),
+            backgroundColor: PROCESS_CHART_COLORS[type],
+            borderColor: PROCESS_CHART_COLORS[type],
+            pointRadius: 4,
+            pointHoverRadius: 6
+          })).filter(dataset => dataset.data.length > 0)
+        };
+      }
+
+      const processBarColors = processes.map((_, index) => {
+        const hue = index * 360 / Math.max(processes.length, 1);
+        return {
+          cpu: `hsl(${hue}, 76%, 56%)`,
+          memory: `hsl(${hue}, 58%, 72%)`
+        };
+      });
+
+      return {
+        labels: processes.map(process => process.name),
+        datasets: [
+          {
+            label: 'CPU (%)',
+            data: processes.map(process => process.cpu),
+            backgroundColor: processBarColors.map(colors => colors.cpu),
+            borderRadius: 3,
+            barThickness: 10,
+            grouped: true,
+            xAxisID: 'xCpu'
+          },
+          {
+            label: 'Memory (MB)',
+            data: processes.map(process => process.mem),
+            backgroundColor: processBarColors.map(colors => colors.memory),
+            borderRadius: 3,
+            barThickness: 10,
+            grouped: true,
+            xAxisID: 'xMemory'
+          }
+        ]
+      };
+    }
+
+    function buildProcessChartOptions(mode, processes, isDarkMode = true) {
+      const textColor = isDarkMode ? '#cbd5e1' : '#334155';
+      const maxMemoryValue = processes.reduce((maximum, process) => Math.max(maximum, process.mem), 0);
+      const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
+      const axisFont = {
+        family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+        size: 9
+      };
+      const axisStyle = {
+        ticks: { color: textColor, font: axisFont },
+        grid: { color: isDarkMode ? 'rgba(148, 163, 184, 0.12)' : 'rgba(71, 85, 105, 0.18)' }
+      };
+
+      return {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        color: textColor,
+        indexAxis: mode === 'grouped_bar' ? 'y' : 'x',
+        interaction: { mode: 'nearest', intersect: true },
+        layout: {
+          padding: mode === 'grouped_bar'
+            ? { top: 0, right: 12, bottom: 0, left: 10 }
+            : { top: 4, right: 8, bottom: 2, left: 2 }
+        },
+        plugins: {
+          legend: {
+            display: false,
+            position: 'bottom',
+            labels: { color: textColor, boxWidth: 9, boxHeight: 9, padding: 8, font: { size: 9 } }
+          },
+          tooltip: {
+            displayColors: false,
+            position: 'nearest',
+            animation: { duration: 0 },
+            callbacks: {
+              title(items) {
+                if (mode === 'scatter' && items.length) {
+                  const point = items[0].raw;
+                  return [`${point.name} (PID #${point.id})`, `Graveyard time: ${point.time}`];
+                }
+                const process = processes[items[0]?.dataIndex];
+                return process
+                  ? [process.name, process.time]
+                  : '';
+              },
+              label(context) {
+                if (mode === 'scatter') return `CPU: ${context.raw.x}% · Memory: ${context.raw.y} MB`;
+                const process = processes[context.dataIndex];
+                return process ? `(PID #${process.id})` : '';
+              },
+              labelTextColor() {
+                return mode === 'grouped_bar' ? '#c095fc' : textColor;
+              },
+              afterLabel(context) {
+                if (mode !== 'grouped_bar') return '';
+                const process = processes[context.dataIndex];
+                return process ? `CPU: ${process.cpu}% | MEM: ${process.mem}MB` : '';
+              }
+            }
+          }
+        },
+        scales: mode === 'grouped_bar'
+          ? {
+              y: {
+                ...axisStyle,
+                display: false,
+                grid: { display: false },
+                ticks: { ...axisStyle.ticks, autoSkip: false, display: false }
+              },
+              xCpu: {
+                ...axisStyle,
+                type: 'linear',
+                position: 'bottom',
+                min: 0,
+                max: 100,
+                display: false,
+                grid: { display: false },
+                ticks: { ...axisStyle.ticks, display: false },
+                title: { display: false }
+              },
+              xMemory: {
+                ...axisStyle,
+                type: 'linear',
+                position: 'top',
+                min: 0,
+                max: maxMemory,
+                display: false,
+                grid: { display: false },
+                ticks: { ...axisStyle.ticks, display: false },
+                title: { display: false }
+              }
+            }
+          : {
+              x: {
+                ...axisStyle,
+                min: 0,
+                max: 100,
+                title: { display: true, text: 'CPU (%)', color: textColor, font: axisFont }
+              },
+              y: {
+                ...axisStyle,
+                min: 0,
+                max: maxMemory,
+                title: { display: true, text: 'Memory (MB)', color: textColor, font: axisFont }
+              }
+            }
+      };
+    }
+
+    const PROCESS_AVATAR_SOURCES = {
+      healthy: 'assets/images/avatars/healthy.png',
+      zombie: 'assets/images/avatars/zombie.png',
+      orphan: 'assets/images/avatars/orphan.png',
+      rogue: 'assets/images/avatars/rogue.png',
+      leaking: 'assets/images/avatars/leaking.png'
+    };
+    const AMBIENT_MUSIC_SRC = 'assets/audio/music/lilliben-baby-ghosts-creepy-lullaby-ambience-365138.mp3';
+    const DEAD_PROCESS_MUSIC_SRC = 'assets/audio/music/kitsunemusic-brahmx27s-lullaby-music-box-wet-170272.mp3';
+
+    const PROCESS_AVATAR_FALLBACKS = {
+      healthy: Avatars.ghost,
+      zombie: Avatars.zombie,
+      orphan: Avatars.ghost,
+      rogue: Avatars.rogue,
+      leaking: Avatars.skull
+    };
+
+    function ProcessAvatar({ type }) {
+      const [imageLoadFailed, setImageLoadFailed] = useState(false);
+      const source = PROCESS_AVATAR_SOURCES[type];
+      if (!source || imageLoadFailed) return PROCESS_AVATAR_FALLBACKS[type] || Avatars.tombstone;
+
+      return (
+        <img
+          src={source}
+          alt=""
+          draggable="false"
+          className="process-avatar-image"
+          onError={() => {
+            console.warn(`Avatar image ${source} could not be loaded; showing its fallback avatar.`);
+            setImageLoadFailed(true);
+          }}
+        />
+      );
+    }
+
+    function App() {
+      const [showSplash, setShowSplash] = useState(true);
+      const [splashTimer, setSplashTimer] = useState(5);
+
+      const [processes, setProcesses] = useState(INITIAL_PROCESSES);
+      const [selectedProcess, setSelectedProcess] = useState(null);
+      const [showKillConfirmation, setShowKillConfirmation] = useState(false);
+      const [filterCategories, setFilterCategories] = useState(['ALL']);
+      const [processCategoryFilters, setProcessCategoryFilters] = useState([]);
+      const [searchQuery, setSearchQuery] = useState('');
+      const [isProcessScrolling, setIsProcessScrolling] = useState(false);
+      const [isChartScrolling, setIsChartScrolling] = useState(false);
+      const [chartMode, setChartMode] = useState('grouped_bar');
+      const [chartLoadError, setChartLoadError] = useState('');
+      const [isDarkMode, setIsDarkMode] = useState(true);
+      const [isAudioOn, setIsAudioOn] = useState(true);
+      const isDeadProcessPopupOpen = selectedProcess?.type === 'dead';
+      const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+      const backgroundMusicRef = useRef(null);
+      const deadProcessMusicRef = useRef(null);
+      const processChartCanvasRef = useRef(null);
+      const processChartRef = useRef(null);
+      const processScrollTimeoutRef = useRef(null);
+      const chartScrollTimeoutRef = useRef(null);
+      const [logs, setLogs] = useState([
+        '[SYSTEM READY] Sys Sweep daemon active. Monitoring procfs kernel feed...',
+        '[KIRO HOOK] Registered on_process_anomaly.json steering protocol.'
+      ]);
+
+      useEffect(() => {
+        document.body.classList.toggle('light-theme', !isDarkMode);
+        return () => document.body.classList.remove('light-theme');
+      }, [isDarkMode]);
+
+      const playTone = (freq, duration = 0.15) => {
+        if (!isAudioOn) return;
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, ctx.currentTime);
+          gain.gain.setValueAtTime(0.08, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + duration);
+        } catch (e) {}
+      };
+
+      useEffect(() => {
+        const ambientAudio = backgroundMusicRef.current;
+        const deadProcessAudio = deadProcessMusicRef.current;
+        if (!ambientAudio || !deadProcessAudio) return;
+
+        if (!isAudioOn) {
+          ambientAudio.pause();
+          deadProcessAudio.pause();
+          ambientAudio.volume = 0;
+          deadProcessAudio.volume = 0;
+          setAudioPlaybackBlocked(false);
+          return;
+        }
+
+        const targetAudio = isDeadProcessPopupOpen ? deadProcessAudio : ambientAudio;
+        const otherAudio = isDeadProcessPopupOpen ? ambientAudio : deadProcessAudio;
+        const targetSource = isDeadProcessPopupOpen ? DEAD_PROCESS_MUSIC_SRC : AMBIENT_MUSIC_SRC;
+
+        let isCancelled = false;
+        let animationFrame;
+        let retryPlayback;
+        const removeRetryHandlers = () => {
+          if (!retryPlayback) return;
+          document.removeEventListener('pointerdown', retryPlayback);
+          document.removeEventListener('keydown', retryPlayback);
+          retryPlayback = null;
+        };
+        const reportPlaybackError = (error) => {
+          if (!isCancelled) {
+            console.error(`Background music playback failed for ${targetSource}.`, error);
+          }
+        };
+
+        const animateVolume = (audio, targetVolume, onComplete) => {
+          if (isCancelled) return;
+          const startingVolume = audio.volume;
+          const startedAt = performance.now();
+          const fadeFrame = (now) => {
+            if (isCancelled) return;
+            const progress = Math.min((now - startedAt) / 1500, 1);
+            audio.volume = Math.max(0, Math.min(1, startingVolume + (targetVolume - startingVolume) * progress));
+            if (progress === 1) {
+              audio.volume = targetVolume;
+              onComplete?.();
+              return;
+            }
+            animationFrame = requestAnimationFrame(fadeFrame);
+          };
+          animationFrame = requestAnimationFrame(fadeFrame);
+        };
+
+        const startPlayback = () => {
+          if (isCancelled) return;
+          otherAudio.pause();
+          otherAudio.volume = 0;
+          if (targetAudio.paused) targetAudio.volume = 0;
+
+          const playback = targetAudio.play();
+          playback.then(() => {
+            if (isCancelled) return;
+            removeRetryHandlers();
+            setAudioPlaybackBlocked(false);
+            animateVolume(targetAudio, 1);
+          }).catch((error) => {
+            if (isCancelled) return;
+            if (error.name === 'NotAllowedError') {
+              setAudioPlaybackBlocked(true);
+              retryPlayback = () => {
+                removeRetryHandlers();
+                startPlayback();
+              };
+              document.addEventListener('pointerdown', retryPlayback);
+              document.addEventListener('keydown', retryPlayback);
+              return;
+            }
+            reportPlaybackError(error);
+          });
+        };
+
+        const fadeOutOtherAudio = () => {
+          if (otherAudio.paused || otherAudio.volume === 0) {
+            otherAudio.pause();
+            otherAudio.volume = 0;
+            startPlayback();
+            return;
+          }
+
+          animateVolume(otherAudio, 0, () => {
+            otherAudio.pause();
+            otherAudio.volume = 0;
+            startPlayback();
+          });
+        };
+
+        fadeOutOtherAudio();
+        return () => {
+          isCancelled = true;
+          if (animationFrame) cancelAnimationFrame(animationFrame);
+          removeRetryHandlers();
+        };
+      }, [isAudioOn, isDeadProcessPopupOpen]);
+
+      useEffect(() => {
+        if (splashTimer > 0) {
+          const timer = setTimeout(() => setSplashTimer(splashTimer - 1), 1000);
+          return () => clearTimeout(timer);
+        } else {
+          setShowSplash(false);
+        }
+      }, [splashTimer]);
+
+      useEffect(() => {
+        if (!processChartCanvasRef.current) return;
+        if (!window.Chart) {
+          setChartLoadError('Chart.js could not be loaded. Check your connection and reload the dashboard.');
+          return;
+        }
+
+        processChartRef.current = new window.Chart(processChartCanvasRef.current, {
+          type: 'bar',
+          data: { labels: [], datasets: [] },
+          options: buildProcessChartOptions('grouped_bar', [], isDarkMode),
+          plugins: [scatterPointLabelsPlugin]
+        });
+        setChartLoadError('');
+
+        return () => {
+          processChartRef.current?.destroy();
+          processChartRef.current = null;
+        };
+      }, []);
+
+      const activeCount = processes.filter(p => p.type !== 'dead').length;
+      const zombieCount = processes.filter(p => p.type === 'zombie').length;
+      const leakCount = processes.filter(p => p.type === 'leaking').length;
+      const orphanCount = processes.filter(p => p.type === 'orphan').length;
+      const rogueCount = processes.filter(p => p.type === 'rogue').length;
+      const healthyCount = processes.filter(p => p.type === 'healthy').length;
+      const anomalyCount = processes.filter(p => ['zombie', 'leaking', 'rogue', 'orphan'].includes(p.type)).length;
+      const healthScore = Math.max(10, Math.min(100, Math.round(100 - (anomalyCount * 14))));
+
+      const getHealthColor = (value) => {
+        if (value <= 30) return { textClass: 'text-pink-300', fillColor: '#f9a8d4' };
+        if (value <= 49) return { textClass: 'text-[#ffba65]', fillColor: '#ffba65' };
+        if (value <= 79) return { textClass: 'text-[#fde68a]', fillColor: '#fde68a' };
+        return { textClass: 'text-[#34d399]', fillColor: '#34d399' };
+      };
+      const getResourceColor = (value) => {
+        if (value <= 30) return '#34d399';
+        if (value <= 49) return '#fde68a';
+        if (value <= 79) return '#ffba65';
+        return '#f9a8d4';
+      };
+      const healthColor = getHealthColor(healthScore);
+
+      const addLog = (text) => {
+        const time = new Date().toLocaleTimeString();
+        setLogs(prev => [`[${time}] ${text}`, ...prev.slice(0, 40)]);
+      };
+
+      const handleRepair = (proc) => {
+        playTone(520, 0.2);
+        setProcesses(prev => reapProcess(prev, proc.id));
+        addLog(`[REPAIR & PATCH] Kiro Hook generated patch PR for parent ${proc.parent}. Process PID #${proc.id} reaped cleanly.`);
+        setSelectedProcess(null);
+      };
+
+      const handleKill = (proc) => {
+        playTone(220, 0.25);
+        setProcesses(prev => reapProcess(prev, proc.id));
+        addLog(`[KILL] Terminated runaway process ${proc.name} (PID #${proc.id}). Memory freed.`);
+        setSelectedProcess(null);
+      };
+
+      const handleIsolate = (proc) => {
+        playTone(440, 0.15);
+        addLog(`[ISOLATE] Placed PID #${proc.id} (${proc.name}) inside an isolated sandbox container.`);
+        setSelectedProcess(null);
+      };
+
+      const toggleFilterCategory = (category) => {
+        setFilterCategories(current => {
+          const next = current.includes(category)
+            ? current.filter(selected => selected !== category)
+            : [...current.filter(selected => selected !== 'ALL'), category];
+
+          return next.length > 0 ? next : ['ALL'];
+        });
+      };
+
+      const selectAllFilters = () => {
+        setFilterCategories(['ALL']);
+        setProcessCategoryFilters([]);
+      };
+
+      const toggleProcessCategory = (category) => {
+        setProcessCategoryFilters(current => current.includes(category)
+          ? current.filter(selected => selected !== category)
+          : [...current, category]
+        );
+      };
+
+      const handleProcessScroll = () => {
+        setIsProcessScrolling(true);
+        clearTimeout(processScrollTimeoutRef.current);
+        processScrollTimeoutRef.current = setTimeout(() => setIsProcessScrolling(false), 700);
+      };
+
+      const handleChartScroll = () => {
+        setIsChartScrolling(true);
+        clearTimeout(chartScrollTimeoutRef.current);
+        chartScrollTimeoutRef.current = setTimeout(() => setIsChartScrolling(false), 700);
+      };
+
+      useEffect(() => () => {
+        clearTimeout(processScrollTimeoutRef.current);
+        clearTimeout(chartScrollTimeoutRef.current);
+      }, []);
+
+      useEffect(() => {
+        const chart = processChartRef.current;
+        if (!chart) return;
+
+        chart.config.type = chartMode === 'scatter' ? 'scatter' : 'bar';
+        chart.data = buildProcessChartData(chartMode, activeProcesses);
+        chart.options = buildProcessChartOptions(chartMode, activeProcesses, isDarkMode);
+        chart.update('none');
+      }, [processes, filterCategories, processCategoryFilters, searchQuery, chartMode, isDarkMode]);
+
+      // Filter non-dead processes and sort dynamically by CPU (Highest to Lowest)
+      const activeProcesses = processes
+        .filter(p => p.type !== 'dead')
+        .filter(p => filterCategories.includes('ALL') || filterCategories.some(category => FILTER_CATEGORY_TYPES[category] === p.type))
+        .filter(p => processCategoryFilters.length === 0 || processCategoryFilters.includes(p.category || 'App/Worker'))
+        .filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.id.includes(searchQuery))
+        .sort((a, b) => b.cpu - a.cpu);
+      const isAllFilterSelected = filterCategories.includes('ALL') && processCategoryFilters.length === 0;
+      const chartMemoryMax = Math.max(100, Math.ceil(activeProcesses.reduce((maximum, process) => Math.max(maximum, process.mem), 0) / 50) * 50);
+      const rawMemoryTickStep = chartMemoryMax / 5;
+      const memoryTickMagnitude = 10 ** Math.floor(Math.log10(rawMemoryTickStep));
+      const memoryTickFraction = rawMemoryTickStep / memoryTickMagnitude;
+      const memoryTickStep = (memoryTickFraction <= 1 ? 1 : memoryTickFraction <= 2 ? 2 : memoryTickFraction <= 5 ? 5 : 10) * memoryTickMagnitude;
+      const memoryAxisTicks = [];
+      for (let tick = 0; tick < chartMemoryMax; tick += memoryTickStep) memoryAxisTicks.push(tick);
+      if (memoryAxisTicks[memoryAxisTicks.length - 1] !== chartMemoryMax) memoryAxisTicks.push(chartMemoryMax);
+      const cpuAxisTicks = [0, 20, 40, 60, 80, 100];
+      const isGroupedBarChart = chartMode === 'grouped_bar';
+      const chartCanvasHeight = isGroupedBarChart
+        ? Math.max(116, activeProcesses.length * 40.5)
+        : 294;
+
+      // Dead processes resting in the Crypt column
+      const deadProcesses = processes
+        .filter(p => p.type === 'dead')
+        .sort((a, b) => (b.reapedAt || 0) - (a.reapedAt || 0));
+
+      return (
+        <div className={`min-h-screen fixed-landscape-root ${isDarkMode ? '' : 'light-theme'}`}>
+          {showSplash && (
+            <div className="fixed inset-0 z-50 bg-[#0b0b10] flex flex-col items-center justify-center text-white transition-opacity duration-1000">
+              <div className="text-center p-8">
+                <div className="mb-6 flex justify-center">
+                  <div className="w-24 h-24 bg-purple-900/40 rounded-full flex items-center justify-center border border-purple-500/40 animate-pulse">
+                    {Avatars.ghost}
+                  </div>
+                </div>
+                <h1 className="text-4xl font-heading font-bold mb-3 tracking-wide text-purple-300">Sys Sweep</h1>
+                <p className="text-gray-400 text-lg mb-8 max-w-md">Initializing system daemon & loading procfs process telemetry...</p>
+                <div className="flex items-center justify-center space-x-2">
+                  <div className="w-3 h-3 bg-purple-500 rounded-full animate-bounce"></div>
+                  <div className="w-3 h-3 bg-purple-400 rounded-full animate-bounce splash-bounce-delay-200"></div>
+                  <div className="w-3 h-3 bg-purple-300 rounded-full animate-bounce splash-bounce-delay-400"></div>
+                </div>
+                <div className="mt-6 text-[15px] text-purple-400 font-ubuntu-mono">Launching dashboard in {splashTimer}s...</div>
+              </div>
+            </div>
+          )}
+
+          {showKillConfirmation && selectedProcess && (
+            <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="kill-confirmation-title"
+                className="w-full max-w-md bg-[#181824] border border-red-700/70 rounded-2xl p-6 shadow-2xl text-center"
+              >
+                <h2 id="kill-confirmation-title" className="font-heading font-bold text-xl text-white mb-3">
+                  Confirm process termination
+                </h2>
+                <p className="text-gray-200 mb-6">
+                  Are you sure you want to kill this process? This will terminate {selectedProcess.name} (PID #{selectedProcess.id}) and cannot be undone.
+                </p>
+                <div className="flex justify-center gap-3">
+                  <button
+                    onClick={() => {
+                      handleKill(selectedProcess);
+                      setShowKillConfirmation(false);
+                    }}
+                    className="process-action-button bg-red-700 hover:bg-red-600 text-white px-6 py-2 rounded-lg"
+                  >
+                    YES
+                  </button>
+                  <button
+                    onClick={() => setShowKillConfirmation(false)}
+                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-6 py-2 rounded-lg"
+                  >
+                    NO
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* FIXED TOPBAR */}
+          <header className="fixed top-0 left-0 right-0 z-40 h-[60px] bg-[#8A2BE2] text-white px-6 py-0 shadow-lg flex items-center justify-between border-b border-purple-700/50">
+            <div className="flex items-center space-x-3">
+              <span className="text-[22px] font-heading font-bold title-glow tracking-wide">Sys Sweep</span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
+                <span className="w-3.5 h-3.5 rounded-full bg-[#34d399] shadow-[0_0_8px_#34d399]"></span>
+                <span>Active: <strong className="text-white">{activeCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
+                <span className={`material-icons text-xl ${healthColor.textClass}`}>favorite</span>
+                <span>Health: <strong className={healthColor.textClass}>{healthScore}%</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
+                <span>Rogues: <strong className="text-red-400">{rogueCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
+                <span>Leaks: <strong className="text-[#fb923c]">{leakCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
+                <span className="material-icons text-[#ffd900] text-xl">coronavirus</span>
+                <span>Zombies: <strong className="text-[#ffd900]">{zombieCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
+                <span>Orphans: <strong className="text-purple-300">{orphanCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
+                <span>Healthy: <strong className="text-[#34d399]">{healthyCount}</strong></span>
+              </div>
+
+            </div>
+          </header>
+
+          {/* MAIN CANVAS: Active Meadow Grid + Side Crypt Column */}
+          <main className="dashboard-main pt-[60px] pb-0 px-6">
+            <div className="toolbar-bottom-glow -mx-6 sticky top-[60px] z-30 bg-dark-card bg-[#121218] p-4 rounded-none border border-slate-800 mb-6 flex flex-nowrap items-center justify-between gap-4 shadow-md">
+              <div className="toolbar-search-container flex items-center space-x-3">
+                <div className="relative w-full">
+                  <span className="material-icons absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-lg">search</span>
+                  <input
+                    type="text"
+                    placeholder="Search by process name or PID..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full bg-[#1a1a24] text-white pl-10 pr-4 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-purple-500 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="toolbar-filter-groups">
+                <button
+                  type="button"
+                  onClick={selectAllFilters}
+                  aria-pressed={isAllFilterSelected}
+                  className={`filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                    isAllFilterSelected
+                      ? 'is-selected bg-purple-700 text-white shadow-md'
+                      : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
+                  }`}
+                >
+                  ALL
+                </button>
+                <div className="toolbar-category-options">
+                  {PROCESS_CATEGORIES.map((category) => (
+                    <button
+                      key={category}
+                      onClick={() => toggleProcessCategory(category)}
+                      aria-pressed={processCategoryFilters.includes(category)}
+                      className={`category-filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                        processCategoryFilters.includes(category)
+                          ? 'is-selected text-white shadow-md'
+                          : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {category}
+                    </button>
+                  ))}
+                </div>
+                <span className="toolbar-filter-divider" role="separator" aria-orientation="vertical"></span>
+                <div className="flex items-center space-x-2">
+                  {['ROGUES', 'LEAKS', 'ZOMBIES', 'ORPHANS', 'HEALTHY'].map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => toggleFilterCategory(cat)}
+                      aria-pressed={filterCategories.includes(cat)}
+                      className={`filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                        filterCategories.includes(cat)
+                          ? 'is-selected bg-purple-700 text-white shadow-md'
+                          : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {FILTER_CATEGORY_LABELS[cat]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+            </div>
+
+            {/* Split Screen Grid Layout: Active Process Meadow (Left) & Crypt Column (Right) */}
+            <div className="process-crypt-layout grid gap-6">
+              {/* ACTIVE / ANOMALY PROCESS MEADOW (Sorted Highest to Lowest CPU) */}
+              <div
+                onScroll={handleProcessScroll}
+                className={`active-process-scroll ${isProcessScrolling ? 'is-scrolling' : ''} grid grid-cols-2 xl:grid-cols-3 gap-5`}
+              >
+                {activeProcesses.map((proc) => {
+                  const meta = TYPE_META[proc.type] || TYPE_META.healthy;
+                  const cpuColor = getResourceColor(proc.cpu);
+                  const memoryFill = Math.min(100, (proc.mem / 500) * 100);
+                  const memoryColor = getResourceColor(memoryFill);
+
+                  return (
+                    <div
+                      key={proc.id}
+                      onClick={() => setSelectedProcess(proc)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedProcess(proc);
+                        }
+                      }}
+                      tabIndex={0}
+                      role="button"
+                      aria-describedby={`process-tooltip-${proc.id}`}
+                      className={`process-card bg-[#121218] bg-dark-card border-2 ${meta.border} rounded-2xl px-5 cursor-pointer hover:scale-[1.02] transition-all shadow-xl relative overflow-hidden group flex flex-col justify-between`}
+                    >
+                      <div>
+                        <div className="process-card-header">
+                          <div className="flex min-w-0 flex-nowrap justify-between gap-1">
+                            <div className="min-w-0">
+                              <h3 className="process-card-name min-w-0 font-heading font-bold whitespace-nowrap text-white group-hover:text-purple-300 transition-colors">
+                                {proc.name}
+                              </h3>
+                              <span className="mt-0.5 block whitespace-nowrap text-gray-subtle text-gray-300 text-[14px] font-ubuntu-mono">PID #{proc.id}</span>
+                            </div>
+                            <div className="flex shrink-0 flex-col process-card-header-pills gap-1">
+                              <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md text-[13px] font-ubuntu-mono font-semibold border ${meta.badgeBg}`}>
+                                {meta.label}
+                              </span>
+                              <span className="process-card-category-pill whitespace-nowrap text-[13px] font-ubuntu-mono px-2.5 py-1 rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                                {proc.category || 'App/Worker'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="process-card-avatar-row flex items-center justify-start">
+                          <div className="process-card-avatar w-[40%] flex items-center animate-floaty p-0 m-0">
+                            <ProcessAvatar type={proc.type} />
+                          </div>
+
+                          <div className="space-y-2.5">
+                            <div>
+                              <div className="flex justify-between text-[14px] text-gray-200 font-ubuntu-mono mb-1">
+                                <span>CPU</span>
+                                <span>{proc.cpu}%</span>
+                              </div>
+                              <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden">
+                                <div className="progress-fill h-full transition-all duration-500" style={{ backgroundColor: cpuColor }} data-progress={`${proc.cpu}%`}></div>
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-[14px] text-gray-200 font-ubuntu-mono mb-1">
+                                <span>MEMORY</span>
+                                <span>{proc.mem}MB</span>
+                              </div>
+                              <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden">
+                                <div className="progress-fill h-full transition-all duration-500" style={{ backgroundColor: memoryColor }} data-progress={`${memoryFill}%`}></div>
+                              </div>
+                            </div>
+                            <div id={`process-tooltip-${proc.id}`} className="process-card-tooltip" role="tooltip">
+                              <span className="font-bold text-purple-300">Bio:</span>
+                              <span>{proc.epitaph || proc.bio}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* DEDICATED CRYPT COLUMN (Dead / Reaped Processes) */}
+              <div className="right-monitor-column">
+                <section className="process-chart-section" aria-label="Process resource chart">
+                  <div className="process-chart-heading">
+                    <div className="process-chart-heading-title">
+                      <span className="material-icons">analytics</span>
+                      <h3>RESOURCE USAGE</h3>
+                    </div>
+                    <div className="chart-controls" role="group" aria-label="Chart View & Actions">
+                      <div className="chart-control-buttons">
+                        <button
+                          type="button"
+                          onClick={() => setChartMode('grouped_bar')}
+                          aria-pressed={chartMode === 'grouped_bar'}
+                          className={`chart-mode-button font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                            chartMode === 'grouped_bar'
+                              ? 'is-active is-selected text-white shadow-md'
+                              : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="material-icons">bar_chart</span>
+                          <span>CPU &amp; MEM</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChartMode('scatter')}
+                          aria-pressed={chartMode === 'scatter'}
+                          className={`chart-mode-button font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                            chartMode === 'scatter'
+                              ? 'is-active is-selected text-white shadow-md'
+                              : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="material-icons">scatter_plot</span>
+                          <span>CPU vs MEM</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  {chartLoadError ? (
+                    <p className="process-chart-error" role="alert">{chartLoadError}</p>
+                  ) : (
+                    <div className={`process-chart-layout ${isGroupedBarChart ? 'is-grouped-bar' : 'is-scatter'}`}>
+                      <div
+                        className="process-chart-axis process-chart-axis-top"
+                        aria-label={isGroupedBarChart ? 'Memory axis' : undefined}
+                        aria-hidden={!isGroupedBarChart}
+                      >
+                        {isGroupedBarChart && (
+                          <>
+                            <div className="process-chart-axis-title">Memory MB</div>
+                            <div className="process-chart-axis-ticks">
+                              {memoryAxisTicks.map((tick, index) => (
+                                <span
+                                  key={tick}
+                                  className={`process-chart-axis-tick ${index === 0 ? 'is-first' : ''} ${index === memoryAxisTicks.length - 1 ? 'is-last' : ''}`}
+                                  style={{ left: `${tick / chartMemoryMax * 100}%` }}
+                                >
+                                  {tick}
+                                </span>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div
+                        onScroll={handleChartScroll}
+                        className={`process-chart-scroll ${isChartScrolling ? 'is-scrolling' : ''}`}
+                      >
+                        <div className="process-chart-canvas" style={{ height: `${chartCanvasHeight}px` }}>
+                          <canvas ref={processChartCanvasRef} aria-label="Filtered process CPU and memory chart" role="img"></canvas>
+                        </div>
+                      </div>
+                      <div
+                        className="process-chart-axis process-chart-axis-bottom"
+                        aria-label={isGroupedBarChart ? 'CPU axis' : undefined}
+                        aria-hidden={!isGroupedBarChart}
+                      >
+                        {isGroupedBarChart && (
+                          <>
+                            <div className="process-chart-axis-ticks">
+                              {cpuAxisTicks.map((tick, index) => (
+                                <span
+                                  key={tick}
+                                  className={`process-chart-axis-tick ${index === 0 ? 'is-first' : ''} ${index === cpuAxisTicks.length - 1 ? 'is-last' : ''}`}
+                                  style={{ left: `${index * 20}%` }}
+                                >
+                                  {tick}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="process-chart-axis-title">CPU %</div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <div className="crypt-panel bg-[#121218] bg-dark-card border-2 border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col">
+                  <div className="crypt-section-heading flex items-center justify-start border-b border-slate-800 pb-3 mb-4 text-purple-400">
+                    <span className="crypt-section-icon">deceased</span>
+                    <h3 className="crypt-section-title text-left font-heading font-bold text-lg">CRYPT</h3>
+                    <span className="crypt-reaped-count text-[15px] font-ubuntu-mono text-gray-300 bg-slate-900 px-2 py-0.5 rounded-full">
+                      {deadProcesses.length} Reaped
+                    </span>
+                  </div>
+
+                  <div className="dead-process-list pr-1">
+                    {deadProcesses.length === 0 ? (
+                      <div className="text-center py-8 text-gray-500 font-ubuntu-mono text-[15px]">
+                        No dead processes yet.
+                      </div>
+                    ) : (
+                      deadProcesses.slice(0, 3).map((proc) => (
+                        <div
+                          key={proc.id}
+                          onClick={() => setSelectedProcess(proc)}
+                          className="dead-process-card bg-[#0e0e14] border border-slate-800 rounded-xl p-3 cursor-pointer hover:border-slate-600 transition-all flex items-center gap-3"
+                        >
+                          <div className="flex-shrink-0">
+                            <div className="relative top-[3px]">{Avatars.tombstone}</div>
+                          </div>
+                          <div className="dead-process-card-content">
+                            <h4 className="font-heading font-bold text-[14px] text-white truncate">{proc.name}</h4>
+                            <div className="flex items-center space-x-2 mt-0.5">
+                              <span className="text-[15px] font-ubuntu-mono text-gray-300">PID #{proc.id}</span>
+                              <span className="text-[14px] font-ubuntu-mono px-2.5 py-0.5 rounded-md bg-slate-900 text-gray-300 border border-slate-800">
+                                {proc.category || 'App/Worker'}
+                              </span>
+                            </div>
+                            <p className="font-epitaph text-[14px] text-gray-300 mt-1 truncate">Resting in peace</p>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+
+          {/* CLOSE-UP TOMBSTONE MODAL */}
+          {selectedProcess && (
+            <div
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => {
+                setSelectedProcess(null);
+                setShowKillConfirmation(false);
+              }}
+            >
+              <div
+                className={`tombstone-window ${selectedProcess.type !== 'dead' ? 'alive-process-window' : ''}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <button
+                  onClick={() => {
+                    setSelectedProcess(null);
+                    setShowKillConfirmation(false);
+                  }}
+                  className="absolute top-[23px] left-1/2 z-10 -translate-x-1/2 text-gray-200 hover:text-white bg-slate-800 border border-slate-600 rounded-full w-9 h-9 flex items-center justify-center"
+                  aria-label="Close process details"
+                >
+                  ✕
+                </button>
+
+                <div className={`tombstone-body ${selectedProcess.type === 'dead' ? 'dead-tombstone-body' : ''}`}>
+                  {selectedProcess.type === 'dead' ? (
+                    <div className="text-center pb-4">
+                      <p className="dead-popup-status font-epitaph text-white mb-1">RIP</p>
+                      <div className="inline-block p-0 m-0 leading-none" aria-hidden="true">
+                        {Avatars.tombstone}
+                      </div>
+                      <h2 className="dead-popup-name font-heading font-bold text-[17px] text-white">
+                        {selectedProcess.name}
+                      </h2>
+                      <p className="dead-popup-pid font-ubuntu-mono text-[16px] mt-[2px]">
+                        <span>PID</span> <span>#{selectedProcess.id}</span>
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="text-center pb-4">
+                      <div className="flex items-center justify-center gap-2 mb-2">
+                        <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md text-[14px] font-ubuntu-mono font-semibold border ${TYPE_META[selectedProcess.type]?.badgeBg || 'bg-slate-800 text-gray-200 border-slate-700'}`}>
+                          {TYPE_META[selectedProcess.type]?.label || selectedProcess.type}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-[14px] font-ubuntu-mono px-2.5 py-1 rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                          {selectedProcess.category || 'Worker'}
+                        </span>
+                      </div>
+                      <div className="inline-block p-0 m-0 leading-none">
+                        <ProcessAvatar type={selectedProcess.type} />
+                      </div>
+                      <h2 className="font-heading font-bold text-[17px] text-white">
+                        {selectedProcess.name}
+                      </h2>
+                      <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
+                        PID <span className="text-white">#{selectedProcess.id}</span>
+                      </p>
+                      <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
+                        <span className="text-[#fde68a]">{selectedProcess.category || 'Worker'}</span>
+                        {' • '}
+                        <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
+                      </p>
+                      <div className="process-popup-stats font-ubuntu-mono">
+                        <span><span className="text-gray-300">MEMORY</span> <span className="text-white font-bold">{selectedProcess.mem} MB</span></span>
+                        <span aria-hidden="true" className="text-gray-500">•</span>
+                        <span><span className="text-gray-300">CPU USAGE</span> <span className="text-white font-bold">{selectedProcess.cpu}%</span></span>
+                        <span aria-hidden="true" className="text-gray-500">•</span>
+                        <span><span className="text-gray-300">TIME SPENT</span> <span className="text-white font-bold">{selectedProcess.time}</span></span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[15px] ${selectedProcess.type === 'dead' ? 'text-center' : 'text-left'}`}>
+                    <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[19px] text-center mb-2 border-b border-slate-800 pb-1">
+                      {selectedProcess.type === 'dead' ? 'Cause of Death:' : 'Bio:'}
+                    </h4>
+                    <p className="process-description text-gray-200 text-[15px] leading-relaxed">
+                      {selectedProcess.epitaph || selectedProcess.bio}
+                    </p>
+                  </div>
+
+                  {selectedProcess.type === 'dead' ? (
+                    <div className="bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[19px] text-center font-ubuntu-mono text-[16px]">
+                      <h4 className="tombstone-section-heading font-epitaph text-[19px] mb-2 border-b border-slate-800 pb-1">
+                        Stats
+                      </h4>
+                      <p className="text-gray-200">Memory Leaked: {selectedProcess.memAtDeath ?? selectedProcess.mem} MB</p>
+                      <p className="text-gray-200 break-words">Parent Process: {selectedProcess.parent}</p>
+                      <p className="text-gray-200">Time in Graveyard: {selectedProcess.time}</p>
+                    </div>
+                  ) : (
+                    <div className="bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[19px] text-left">
+                      <section className="process-guidance-section mb-3">
+                        <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Why should I care?</h4>
+                        <p className="process-guidance-copy text-gray-200 leading-relaxed">{TYPE_META[selectedProcess.type]?.whyCare}</p>
+                      </section>
+                      <section className="process-guidance-section">
+                        <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Recommended action</h4>
+                        <p className="process-guidance-copy text-gray-200 leading-relaxed">{TYPE_META[selectedProcess.type]?.recommendedAction}</p>
+                      </section>
+                    </div>
+                  )}
+
+                  {selectedProcess.type !== 'dead' && (
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        onClick={() => handleRepair(selectedProcess)}
+                        className="process-action-button bg-purple-700 hover:bg-purple-600 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
+                      >
+                        <span className="material-icons text-[19px]">cleaning_services</span>
+                        <span>Repair & Patch</span>
+                      </button>
+
+                      <button
+                        onClick={() => setShowKillConfirmation(true)}
+                        className="process-action-button bg-red-700 hover:bg-red-600 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
+                      >
+                        <span className="material-icons text-[19px]">skull</span>
+                        <span>Kill</span>
+                      </button>
+
+                      <button
+                        onClick={() => handleIsolate(selectedProcess)}
+                        className="process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
+                      >
+                        <span className="material-icons text-[19px]">shield</span>
+                        <span>Isolate</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* BOTTOM DRAWER: EPITAPHS */}
+          <footer className="epitaphs-section fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 px-6 py-4 shadow-2xl">
+            <div className="pr-16">
+              <div className="flex items-center justify-between mb-2">
+                <div className="epitaphs-heading flex items-center space-x-2 text-purple-400">
+                  <span className="material-icons epitaphs-icon">history_edu</span>
+                  <h4 className="font-heading font-bold text-lg">EPITAPHS</h4>
+                </div>
+                <span className="text-[13px] text-gray-500 font-ubuntu-mono">LIVE PROCESS FEED</span>
+              </div>
+              <div className="epitaphs-console-body bg-[#07070a] p-3 rounded-xl border border-slate-900 h-24 overflow-y-auto font-ubuntu-mono text-[15px] space-y-1">
+                {logs.map((log, idx) => {
+                  const tag = log.match(/^\[(KIRO HOOK|SYSTEM READY)\]/)?.[0] || '';
+                  return (
+                    <div key={idx} className="epitaph-log">
+                      {tag && <span className="epitaph-log-tag">{tag}</span>}
+                      {tag ? log.slice(tag.length) : log}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </footer>
+
+          {/* FIXED BOTTOM-RIGHT TOGGLES (STACKED) */}
+          <div className="theme-audio-toggle-stack fixed bottom-6 right-6 z-40 flex flex-col items-center">
+            <button
+              onClick={() => setIsDarkMode(!isDarkMode)}
+              className="theme-audio-toggle w-12 h-12 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-full shadow-lg border border-slate-700 flex items-center justify-center transition-all"
+              title="Toggle Light/Dark Theme"
+            >
+              <span className="material-icons text-2xl">{isDarkMode ? 'wb_sunny' : 'nightlight_round'}</span>
+            </button>
+
+            <button
+              onClick={() => setIsAudioOn(!isAudioOn)}
+              className={`theme-audio-toggle w-12 h-12 rounded-full shadow-lg border flex items-center justify-center transition-all ${
+                isAudioOn ? 'bg-purple-700 text-white border-purple-500' : 'bg-slate-800 text-gray-400 border-slate-700'
+              }`}
+              title={audioPlaybackBlocked ? 'Music enabled; interact with the page to start playback' : 'Toggle Background Music'}
+            >
+              <span className="material-icons text-2xl">{isAudioOn ? 'volume_up' : 'volume_off'}</span>
+            </button>
+          </div>
+          <audio className="hidden" ref={backgroundMusicRef} src={AMBIENT_MUSIC_SRC} loop={true} preload="auto" />
+          <audio className="hidden" ref={deadProcessMusicRef} src={DEAD_PROCESS_MUSIC_SRC} loop={true} preload="auto" />
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

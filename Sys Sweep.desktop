@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Sys Sweep
+Comment=Start the local read-only process monitor
+Icon=utilities-system-monitor
+Terminal=false
+Exec=/usr/bin/env bash -c "exec \"\\$(dirname \"\\$1\")/launch-sys-sweep.sh\"" -- %k

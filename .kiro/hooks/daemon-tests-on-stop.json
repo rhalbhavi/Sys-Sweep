@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Test Rust daemon after agent work",
+      "description": "Runs the daemon unit tests when a Kiro agent finishes a turn.",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "cargo test --manifest-path daemon/Cargo.toml"
+      },
+      "timeout": 180
+    }
+  ]
+}

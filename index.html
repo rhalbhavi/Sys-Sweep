@@ -22,18 +22,35 @@
   <script type="text/babel">
     const { useState, useEffect, useRef } = React;
 
-    // Default Mock Process Dataset with Sub-categories
-    const INITIAL_PROCESSES = [
-      { id: '1038', name: 'node_api_v2.js', type: 'healthy', category: 'App/Worker', cpu: 14, mem: 42, parent: 'systemd (PID #1)', time: '04:12:10', bio: 'Answers app requests normally and reuses connections to respond quickly.' },
-      { id: '611', name: 'legacy_worker.bin', type: 'dead', category: 'App/Worker', cpu: 0, mem: 0, parent: 'systemd (PID #1)', time: '08:24:16', epitaph: 'Finished its scheduled task and was safely removed from the process list.' },
-      { id: '912', name: 'worker_reaper.py', type: 'zombie', category: 'Container', cpu: 0, mem: 12, parent: 'python_main.py (PID #802)', time: '01:45:22', epitaph: 'This process finished its work, but its parent has not cleared its record. It remains on the list until the parent does.' },
-      { id: '704', name: 'java_backend.jar', type: 'leaking', category: 'App/Worker', cpu: 89, mem: 412, parent: 'bash (PID #401)', time: '06:33:15', bio: 'Keeps using more memory without freeing it, which can slow down your computer.' },
-      { id: '902', name: 'unknown_miner_x', type: 'rogue', category: 'Security', cpu: 96, mem: 310, parent: 'cron (PID #112)', time: '00:19:40', bio: 'An unknown program started without approval and is using a lot of processing power on your computer.' },
-      { id: '4042', name: 'node_worker.js', type: 'orphan', category: 'App/Worker', cpu: 8, mem: 65, parent: 'init (PID #1)', time: '02:14:32', bio: 'Its parent stopped unexpectedly. The system took over the process, but no one is checking on it.' },
-      { id: '1205', name: 'redis_cache.service', type: 'healthy', category: 'Database', cpu: 3, mem: 88, parent: 'systemd (PID #1)', time: '12:00:00', bio: 'Stores app data and is working normally within its memory limits.' },
-      { id: '3109', name: 'cache_buffer.go', type: 'zombie', category: 'Net/Web', cpu: 0, mem: 8, parent: 'go_runner (PID #2900)', time: '00:42:11', epitaph: 'Finished its cache task, but its parent did not clear its record. It still appears in the process list.' }
-    ];
+    // Default Mock Process Dataset with Sub-categories (retired; live data only).
+    const INITIAL_PROCESSES = [];
     const MAX_REAPED_PROCESSES = 3;
+
+    function formatProcessDuration(value) {
+      if (value === null || value === undefined || value === '') return '00:00';
+
+      let totalMinutes;
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        totalMinutes = Math.max(0, Math.floor(value / 60));
+      } else {
+        const match = String(value).trim().match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+        if (!match) return String(value);
+        totalMinutes = Number(match[1]) * 60 + Number(match[2]);
+      }
+
+      const totalHours = Math.floor(totalMinutes / 60);
+      const minutes = totalMinutes % 60;
+
+      if (totalHours >= 24) {
+        const days = Math.floor(totalHours / 24);
+        const hours = totalHours % 24;
+        const dayUnit = days === 1 ? 'Day' : 'Days';
+        const hourUnit = hours === 1 ? 'Hr' : 'Hrs';
+        return `${days} ${dayUnit} ${hours} ${hourUnit}`;
+      }
+
+      return `${String(totalHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    }
 
     function reapProcess(processes, processId) {
       const lastReapedAt = processes.reduce(
@@ -42,7 +59,16 @@
       );
       const reapedAt = Math.max(Date.now(), lastReapedAt + 1);
       const updatedProcesses = processes.map(process => process.id === processId
-        ? { ...process, type: 'dead', cpu: 0, memAtDeath: process.mem, mem: 0, reapedAt }
+        ? {
+            ...process,
+            previousType: process.type === 'dead' ? (process.previousType || 'healthy') : process.type,
+            type: 'dead',
+            cpuAtDeath: process.cpu,
+            cpu: 0,
+            memAtDeath: process.mem,
+            mem: 0,
+            reapedAt
+          }
         : process
       );
       const retainedDeadIds = new Set(
@@ -55,56 +81,6 @@
 
       return updatedProcesses.filter(process => process.type !== 'dead' || retainedDeadIds.has(process.id));
     }
-
-    // SVG Avatars matching Kiroween flat-vector aesthetic
-    const Avatars = {
-      ghost: (
-        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
-          <path d="M50 10C30 10 20 28 20 50V85C20 88 24 90 27 88L35 80L43 88C46 90 50 88 53 85L60 80L68 88C71 90 75 88 78 85V50C78 28 70 10 50 10Z" fill="#f8fafc" />
-          <ellipse cx="38" cy="42" rx="4.5" ry="7" fill="#0f172a" />
-          <ellipse cx="62" cy="42" rx="4.5" ry="7" fill="#0f172a" />
-          <ellipse cx="50" cy="54" rx="4" ry="5" fill="#f43f5e" opacity="0.6" />
-        </svg>
-      ),
-      zombie: (
-        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
-          <rect x="22" y="20" width="56" height="62" rx="14" fill="#a1e335" />
-          <rect x="18" y="40" width="8" height="14" rx="3" fill="#64748b" />
-          <rect x="74" y="40" width="8" height="14" rx="3" fill="#64748b" />
-          <ellipse cx="40" cy="48" rx="5.5" ry="7.5" fill="#0f172a" />
-          <ellipse cx="60" cy="48" rx="5.5" ry="7.5" fill="#0f172a" />
-          <path d="M36 68H64" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <path d="M30 20L40 28M70 20L60 28" stroke="#334155" strokeWidth="4" />
-        </svg>
-      ),
-      tombstone: (
-        <svg className="tombstone-avatar-svg" viewBox="0 0 100 100" fill="none">
-          <path d="M25 90V40C25 25 36 15 50 15C64 15 75 25 75 40V90H25Z" fill="#94a3b8" stroke="#475569" strokeWidth="4" />
-          <path d="M50 32V60M36 44H64" stroke="#475569" strokeWidth="5" strokeLinecap="round" />
-          <rect x="20" y="86" width="60" height="8" rx="2" fill="#64748b" />
-        </svg>
-      ),
-      skull: (
-        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
-          <circle cx="50" cy="45" r="30" fill="#f1f5f9" />
-          <rect x="36" y="66" width="28" height="18" rx="4" fill="#f1f5f9" />
-          <ellipse cx="38" cy="45" rx="7" ry="9" fill="#0f172a" />
-          <ellipse cx="62" cy="45" rx="7" ry="9" fill="#0f172a" />
-          <path d="M50 54L46 60H54L50 54Z" fill="#0f172a" />
-          <path d="M43 72V80M50 72V80M57 72V80" stroke="#0f172a" strokeWidth="2.5" />
-          <path d="M68 25C65 22 62 26 65 29" stroke="#38bdf8" strokeWidth="3" strokeLinecap="round" />
-        </svg>
-      ),
-      rogue: (
-        <svg className="process-avatar-svg" viewBox="0 0 100 100" fill="none">
-          <rect x="25" y="25" width="50" height="55" rx="10" fill="#ec4899" />
-          <ellipse cx="40" cy="45" rx="5" ry="7" fill="#0f172a" />
-          <ellipse cx="60" cy="45" rx="5" ry="7" fill="#0f172a" />
-          <path d="M35 62Q50 72 65 62" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <path d="M30 20L42 27M70 20L58 27" stroke="#831843" strokeWidth="5" strokeLinecap="round" />
-        </svg>
-      )
-    };
 
     // Metadata configuration per process state
     const TYPE_META = {
@@ -120,7 +96,7 @@
         badgeBg: 'bg-lime-950 text-[#a1e335] border-lime-700',
         border: 'border-[#a1e335]/50',
         whyCare: 'A zombie has stopped running, but its parent has not cleared its record. Repeated zombies can point to a cleanup problem.',
-        recommendedAction: 'Check the parent process and its application. If zombie entries accumulate, investigate or restart the parent; the zombie itself cannot be stopped again.'
+        recommendedAction: 'Investigate the parent application. Sys Sweep is monitoring only and will not change either process.'
       },
       dead: { label: 'dead', badgeBg: 'bg-slate-900 text-slate-400 border-slate-700', border: 'border-slate-700' },
       leaking: {
@@ -128,7 +104,7 @@
         badgeBg: 'bg-amber-950 text-[#fde68a] border-amber-700',
         border: 'border-[#fde68a]/50',
         whyCare: 'A process that keeps using memory without freeing it can leave less memory for other apps and slow the system down.',
-        recommendedAction: 'Watch its memory use and investigate the app. Update or restart it if the growth continues.'
+        recommendedAction: 'Review the memory trend and investigate the application. This signal is not a diagnosis.'
       },
       orphan: {
         label: 'orphan',
@@ -142,7 +118,7 @@
         badgeBg: 'bg-pink-950 text-pink-300 border-pink-700',
         border: 'border-pink-500/50',
         whyCare: 'An unfamiliar process is not automatically harmful, but unexpected activity or high resource use may need a closer look.',
-        recommendedAction: 'Verify the program and where it came from. Isolate it while investigating, and stop it only if you confirm it is unsafe.'
+        recommendedAction: 'Verify the program and its source. A name alone does not establish that it is harmful.'
       }
     };
 
@@ -160,7 +136,7 @@
       ORPHANS: 'Orphan',
       HEALTHY: 'Healthy'
     };
-    const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web'];
+    const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web', 'System'];
 
     const PROCESS_CHART_COLORS = {
       healthy: '#34d399',
@@ -170,6 +146,32 @@
       orphan: '#c095fc',
       rogue: '#f9a8d4'
     };
+
+    function fromDaemonProcess(process, sampledAt) {
+      const typeByClassification = {
+        healthy: 'healthy',
+        zombie: 'zombie',
+        orphan: 'orphan',
+        suspected_leak: 'leaking',
+        rogue: 'rogue'
+      };
+      const startTime = Number(process.identity.start_time_unix_secs || sampledAt);
+      const pid = String(process.identity.pid);
+      return {
+        id: pid,
+        identityKey: `${pid}:${startTime}`,
+        name: process.name || '(name unavailable)',
+        type: typeByClassification[process.classification] || 'healthy',
+        category: 'System',
+        cpu: Number(process.cpu_percent || 0),
+        mem: Number(process.memory_bytes || 0) / (1024 * 1024),
+        parent: process.parent_pid == null ? null : `PID #${process.parent_pid}`,
+        time: Math.max(0, sampledAt - startTime),
+        bio: process.classification_reason || 'No configured anomaly was detected in the available process data.',
+        osStatus: process.os_status,
+        startTime
+      };
+    }
 
     const scatterPointLabelsPlugin = {
       id: 'scatterPointLabels',
@@ -181,7 +183,7 @@
         ctx.beginPath();
         ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
         ctx.clip();
-        ctx.font = '8px "Varela Round", sans-serif';
+        ctx.font = '6px "Varela Round", sans-serif';
         ctx.fillStyle = chart.options.color;
         ctx.textBaseline = 'bottom';
 
@@ -215,8 +217,8 @@
               })),
             backgroundColor: PROCESS_CHART_COLORS[type],
             borderColor: PROCESS_CHART_COLORS[type],
-            pointRadius: 4,
-            pointHoverRadius: 6
+            pointRadius: 2,
+            pointHoverRadius: 4
           })).filter(dataset => dataset.data.length > 0)
         };
       }
@@ -237,7 +239,7 @@
             data: processes.map(process => process.cpu),
             backgroundColor: processBarColors.map(colors => colors.cpu),
             borderRadius: 3,
-            barThickness: 10,
+            barThickness: 8,
             grouped: true,
             xAxisID: 'xCpu'
           },
@@ -246,7 +248,7 @@
             data: processes.map(process => process.mem),
             backgroundColor: processBarColors.map(colors => colors.memory),
             borderRadius: 3,
-            barThickness: 10,
+            barThickness: 8,
             grouped: true,
             xAxisID: 'xMemory'
           }
@@ -260,7 +262,7 @@
       const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
       const axisFont = {
         family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-        size: 9
+        size: 7
       };
       const axisStyle = {
         ticks: { color: textColor, font: axisFont },
@@ -283,7 +285,7 @@
           legend: {
             display: false,
             position: 'bottom',
-            labels: { color: textColor, boxWidth: 9, boxHeight: 9, padding: 8, font: { size: 9 } }
+            labels: { color: textColor, boxWidth: 7, boxHeight: 7, padding: 6, font: { size: 7 } }
           },
           tooltip: {
             displayColors: false,
@@ -293,11 +295,11 @@
               title(items) {
                 if (mode === 'scatter' && items.length) {
                   const point = items[0].raw;
-                  return [`${point.name} (PID #${point.id})`, `Graveyard time: ${point.time}`];
+                  return [`${point.name} (PID #${point.id})`, `Graveyard time: ${formatProcessDuration(point.time)}`];
                 }
                 const process = processes[items[0]?.dataIndex];
                 return process
-                  ? [process.name, process.time]
+                  ? [process.name, formatProcessDuration(process.time)]
                   : '';
               },
               label(context) {
@@ -371,32 +373,27 @@
       rogue: 'assets/images/avatars/rogue.png',
       leaking: 'assets/images/avatars/leaking.png'
     };
+    const TOMBSTONE_AVATAR_SOURCES = {
+      healthy: 'assets/images/avatars/tombstone-healthy.png',
+      zombie: 'assets/images/avatars/tombstone-zombie.png',
+      orphan: 'assets/images/avatars/tombstone-orphan.png',
+      rogue: 'assets/images/avatars/tombstone-rogue.png',
+      leaking: 'assets/images/avatars/tombstone-leaking.png'
+    };
     const AMBIENT_MUSIC_SRC = 'assets/audio/music/lilliben-baby-ghosts-creepy-lullaby-ambience-365138.mp3';
     const DEAD_PROCESS_MUSIC_SRC = 'assets/audio/music/kitsunemusic-brahmx27s-lullaby-music-box-wet-170272.mp3';
 
-    const PROCESS_AVATAR_FALLBACKS = {
-      healthy: Avatars.ghost,
-      zombie: Avatars.zombie,
-      orphan: Avatars.ghost,
-      rogue: Avatars.rogue,
-      leaking: Avatars.skull
-    };
-
-    function ProcessAvatar({ type }) {
-      const [imageLoadFailed, setImageLoadFailed] = useState(false);
-      const source = PROCESS_AVATAR_SOURCES[type];
-      if (!source || imageLoadFailed) return PROCESS_AVATAR_FALLBACKS[type] || Avatars.tombstone;
+    function ProcessAvatar({ type, isDead = false, className = 'process-avatar-image' }) {
+      const sources = isDead ? TOMBSTONE_AVATAR_SOURCES : PROCESS_AVATAR_SOURCES;
+      const source = sources[type] || (isDead ? TOMBSTONE_AVATAR_SOURCES.healthy : undefined);
+      if (!source) return null;
 
       return (
         <img
           src={source}
           alt=""
           draggable="false"
-          className="process-avatar-image"
-          onError={() => {
-            console.warn(`Avatar image ${source} could not be loaded; showing its fallback avatar.`);
-            setImageLoadFailed(true);
-          }}
+          className={className}
         />
       );
     }
@@ -406,11 +403,16 @@
       const [splashTimer, setSplashTimer] = useState(5);
 
       const [processes, setProcesses] = useState(INITIAL_PROCESSES);
+      const [connectionStatus, setConnectionStatus] = useState('disconnected');
+      const [connectionEnabled, setConnectionEnabled] = useState(false);
+      const [snapshotSummary, setSnapshotSummary] = useState({ total_visible: 0, healthy: 0, zombie: 0, orphan: 0, suspected_leak: 0, rogue: 0 });
+      const [snapshotWarning, setSnapshotWarning] = useState('');
+      const [lastSampleAt, setLastSampleAt] = useState(null);
       const [selectedProcess, setSelectedProcess] = useState(null);
-      const [showKillConfirmation, setShowKillConfirmation] = useState(false);
       const [filterCategories, setFilterCategories] = useState(['ALL']);
       const [processCategoryFilters, setProcessCategoryFilters] = useState([]);
       const [searchQuery, setSearchQuery] = useState('');
+      const searchQueryRef = useRef('');
       const [isProcessScrolling, setIsProcessScrolling] = useState(false);
       const [isChartScrolling, setIsChartScrolling] = useState(false);
       const [chartMode, setChartMode] = useState('grouped_bar');
@@ -419,6 +421,7 @@
       const [isAudioOn, setIsAudioOn] = useState(true);
       const isDeadProcessPopupOpen = selectedProcess?.type === 'dead';
       const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+      const eventSourceRef = useRef(null);
       const backgroundMusicRef = useRef(null);
       const deadProcessMusicRef = useRef(null);
       const processChartCanvasRef = useRef(null);
@@ -426,9 +429,102 @@
       const processScrollTimeoutRef = useRef(null);
       const chartScrollTimeoutRef = useRef(null);
       const [logs, setLogs] = useState([
-        '[SYSTEM READY] Sys Sweep daemon active. Monitoring procfs kernel feed...',
-        '[KIRO HOOK] Registered on_process_anomaly.json steering protocol.'
+        '[SYSTEM READY] Read-only monitor ready. Press CONNECT to stream live process data.'
       ]);
+      searchQueryRef.current = searchQuery;
+
+      const applyDaemonSnapshot = (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            setConnectionStatus('connected');
+            setSnapshotSummary(payload.counts || {});
+            setSnapshotWarning((payload.warnings || []).join(' '));
+            setLastSampleAt(payload.sampled_at_unix_secs || null);
+            if (!searchQueryRef.current.trim()) {
+              setProcesses((payload.processes || []).map(process => fromDaemonProcess(process, payload.sampled_at_unix_secs)));
+            }
+          } catch (error) {
+            setConnectionStatus('disconnected');
+            setSnapshotWarning('The daemon sent a snapshot the dashboard could not read.');
+          }
+      };
+
+      const connectToDaemon = () => {
+        if (eventSourceRef.current) return;
+        setConnectionEnabled(true);
+        setConnectionStatus('connecting');
+        setSnapshotWarning('Waiting for the local daemon snapshot.');
+        addLog('[CONNECT] Requesting a live connection to the local daemon.');
+      };
+
+      useEffect(() => {
+        if (!connectionEnabled) return;
+        const includeHealthy = filterCategories.includes('HEALTHY') ? '?include_healthy=true' : '';
+        const source = new EventSource(`/api/v1/events${includeHealthy}`);
+        eventSourceRef.current = source;
+        source.addEventListener('open', () => setConnectionStatus('connected'));
+        source.addEventListener('snapshot', applyDaemonSnapshot);
+        source.addEventListener('sampling-error', (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            setConnectionStatus('stale');
+            setSnapshotWarning(payload.error?.message || 'The daemon could not sample process data.');
+          } catch (error) {
+            setConnectionStatus('stale');
+            setSnapshotWarning('The daemon could not sample process data.');
+          }
+        });
+        source.onerror = () => setConnectionStatus('disconnected');
+        return () => {
+          source.close();
+          if (eventSourceRef.current === source) eventSourceRef.current = null;
+        };
+      }, [connectionEnabled, filterCategories]);
+
+      const disconnectFromDaemon = () => {
+        eventSourceRef.current?.close();
+        eventSourceRef.current = null;
+        setConnectionEnabled(false);
+        setConnectionStatus('disconnected');
+        setProcesses([]);
+        setLastSampleAt(null);
+        setSnapshotWarning('Disconnected by the user.');
+        addLog('[DISCONNECT] Live dashboard connection closed. The daemon process is still running.');
+      };
+
+      useEffect(() => () => eventSourceRef.current?.close(), []);
+
+      useEffect(() => {
+        if (!searchQuery.trim() || !connectionEnabled) return;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+          try {
+            const response = await fetch(`/api/v1/snapshot?search=${encodeURIComponent(searchQuery.trim())}`, { signal: controller.signal });
+            if (!response.ok) throw new Error(`Snapshot request failed (${response.status})`);
+            const payload = await response.json();
+            setSnapshotSummary(payload.counts || {});
+            setSnapshotWarning((payload.warnings || []).join(' '));
+            setLastSampleAt(payload.sampled_at_unix_secs || null);
+            setProcesses((payload.processes || []).map(process => fromDaemonProcess(process, payload.sampled_at_unix_secs)));
+          } catch (error) {
+            if (error.name !== 'AbortError') {
+              setConnectionStatus('disconnected');
+              setSnapshotWarning('Search could not reach the local daemon.');
+            }
+          }
+        }, 250);
+        return () => {
+          clearTimeout(timer);
+          controller.abort();
+        };
+      }, [searchQuery, connectionEnabled]);
+
+      useEffect(() => {
+        const timer = setInterval(() => {
+          if (lastSampleAt && Date.now() / 1000 - lastSampleAt > 4) setConnectionStatus('stale');
+        }, 1000);
+        return () => clearInterval(timer);
+      }, [lastSampleAt]);
 
       useEffect(() => {
         document.body.classList.toggle('light-theme', !isDarkMode);
@@ -485,13 +581,15 @@
           }
         };
 
+        const fadeDurationMs = isDeadProcessPopupOpen ? 1000 : 1500;
+
         const animateVolume = (audio, targetVolume, onComplete) => {
           if (isCancelled) return;
           const startingVolume = audio.volume;
           const startedAt = performance.now();
           const fadeFrame = (now) => {
             if (isCancelled) return;
-            const progress = Math.min((now - startedAt) / 1500, 1);
+            const progress = Math.min((now - startedAt) / fadeDurationMs, 1);
             audio.volume = Math.max(0, Math.min(1, startingVolume + (targetVolume - startingVolume) * progress));
             if (progress === 1) {
               audio.volume = targetVolume;
@@ -584,52 +682,23 @@
         };
       }, []);
 
-      const activeCount = processes.filter(p => p.type !== 'dead').length;
-      const zombieCount = processes.filter(p => p.type === 'zombie').length;
-      const leakCount = processes.filter(p => p.type === 'leaking').length;
-      const orphanCount = processes.filter(p => p.type === 'orphan').length;
-      const rogueCount = processes.filter(p => p.type === 'rogue').length;
-      const healthyCount = processes.filter(p => p.type === 'healthy').length;
-      const anomalyCount = processes.filter(p => ['zombie', 'leaking', 'rogue', 'orphan'].includes(p.type)).length;
-      const healthScore = Math.max(10, Math.min(100, Math.round(100 - (anomalyCount * 14))));
+      const activeCount = snapshotSummary.total_visible ?? 0;
+      const zombieCount = snapshotSummary.zombie ?? 0;
+      const leakCount = snapshotSummary.suspected_leak ?? 0;
+      const orphanCount = snapshotSummary.orphan ?? 0;
+      const rogueCount = snapshotSummary.rogue ?? 0;
+      const healthyCount = snapshotSummary.healthy ?? 0;
 
-      const getHealthColor = (value) => {
-        if (value <= 30) return { textClass: 'text-pink-300', fillColor: '#f9a8d4' };
-        if (value <= 49) return { textClass: 'text-[#ffba65]', fillColor: '#ffba65' };
-        if (value <= 79) return { textClass: 'text-[#fde68a]', fillColor: '#fde68a' };
-        return { textClass: 'text-[#34d399]', fillColor: '#34d399' };
-      };
       const getResourceColor = (value) => {
         if (value <= 30) return '#34d399';
         if (value <= 49) return '#fde68a';
         if (value <= 79) return '#ffba65';
-        return '#f9a8d4';
+        return '#e18e8e';
       };
-      const healthColor = getHealthColor(healthScore);
 
       const addLog = (text) => {
-        const time = new Date().toLocaleTimeString();
+        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
         setLogs(prev => [`[${time}] ${text}`, ...prev.slice(0, 40)]);
-      };
-
-      const handleRepair = (proc) => {
-        playTone(520, 0.2);
-        setProcesses(prev => reapProcess(prev, proc.id));
-        addLog(`[REPAIR & PATCH] Kiro Hook generated patch PR for parent ${proc.parent}. Process PID #${proc.id} reaped cleanly.`);
-        setSelectedProcess(null);
-      };
-
-      const handleKill = (proc) => {
-        playTone(220, 0.25);
-        setProcesses(prev => reapProcess(prev, proc.id));
-        addLog(`[KILL] Terminated runaway process ${proc.name} (PID #${proc.id}). Memory freed.`);
-        setSelectedProcess(null);
-      };
-
-      const handleIsolate = (proc) => {
-        playTone(440, 0.15);
-        addLog(`[ISOLATE] Placed PID #${proc.id} (${proc.name}) inside an isolated sandbox container.`);
-        setSelectedProcess(null);
       };
 
       const toggleFilterCategory = (category) => {
@@ -700,8 +769,8 @@
       const cpuAxisTicks = [0, 20, 40, 60, 80, 100];
       const isGroupedBarChart = chartMode === 'grouped_bar';
       const chartCanvasHeight = isGroupedBarChart
-        ? Math.max(116, activeProcesses.length * 40.5)
-        : 294;
+        ? Math.max(114, activeProcesses.length * 38.5)
+        : 292;
 
       // Dead processes resting in the Crypt column
       const deadProcesses = processes
@@ -711,113 +780,93 @@
       return (
         <div className={`min-h-screen fixed-landscape-root ${isDarkMode ? '' : 'light-theme'}`}>
           {showSplash && (
-            <div className="fixed inset-0 z-50 bg-[#0b0b10] flex flex-col items-center justify-center text-white transition-opacity duration-1000">
-              <div className="text-center p-8">
+            <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center text-white transition-opacity duration-1000">
+              <div className="text-center p-[30px]">
                 <div className="mb-6 flex justify-center">
-                  <div className="w-24 h-24 bg-purple-900/40 rounded-full flex items-center justify-center border border-purple-500/40 animate-pulse">
-                    {Avatars.ghost}
+                  <div className="w-[109px] h-[109px] flex items-center justify-center animate-pulse">
+                    <img
+                      src="assets/images/logo.png"
+                      alt="Sys Sweep logo"
+                      draggable="false"
+                      className="splash-logo-image"
+                    />
                   </div>
                 </div>
-                <h1 className="text-4xl font-heading font-bold mb-3 tracking-wide text-purple-300">Sys Sweep</h1>
-                <p className="text-gray-400 text-lg mb-8 max-w-md">Initializing system daemon & loading procfs process telemetry...</p>
+                <h1 className="text-[42px] font-heading font-bold mb-3 tracking-wide text-purple-300">Sys Sweep</h1>
+                <p className="text-gray-400 text-[24px] mb-8 max-w-[900px] mx-auto">Initializing system daemon & loading procfs process telemetry...</p>
                 <div className="flex items-center justify-center space-x-2">
-                  <div className="w-3 h-3 bg-purple-500 rounded-full animate-bounce"></div>
-                  <div className="w-3 h-3 bg-purple-400 rounded-full animate-bounce splash-bounce-delay-200"></div>
-                  <div className="w-3 h-3 bg-purple-300 rounded-full animate-bounce splash-bounce-delay-400"></div>
+                  <div className="w-[10px] h-[10px] bg-purple-500 rounded-full animate-bounce"></div>
+                  <div className="w-[10px] h-[10px] bg-purple-400 rounded-full animate-bounce splash-bounce-delay-200"></div>
+                  <div className="w-[10px] h-[10px] bg-purple-300 rounded-full animate-bounce splash-bounce-delay-400"></div>
                 </div>
-                <div className="mt-6 text-[15px] text-purple-400 font-ubuntu-mono">Launching dashboard in {splashTimer}s...</div>
-              </div>
-            </div>
-          )}
-
-          {showKillConfirmation && selectedProcess && (
-            <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="kill-confirmation-title"
-                className="w-full max-w-md bg-[#181824] border border-red-700/70 rounded-2xl p-6 shadow-2xl text-center"
-              >
-                <h2 id="kill-confirmation-title" className="font-heading font-bold text-xl text-white mb-3">
-                  Confirm process termination
-                </h2>
-                <p className="text-gray-200 mb-6">
-                  Are you sure you want to kill this process? This will terminate {selectedProcess.name} (PID #{selectedProcess.id}) and cannot be undone.
-                </p>
-                <div className="flex justify-center gap-3">
-                  <button
-                    onClick={() => {
-                      handleKill(selectedProcess);
-                      setShowKillConfirmation(false);
-                    }}
-                    className="process-action-button bg-red-700 hover:bg-red-600 text-white px-6 py-2 rounded-lg"
-                  >
-                    YES
-                  </button>
-                  <button
-                    onClick={() => setShowKillConfirmation(false)}
-                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-6 py-2 rounded-lg"
-                  >
-                    NO
-                  </button>
-                </div>
+                <div className="mt-6 text-[21px] text-purple-400 font-ubuntu-mono">Launching dashboard in {splashTimer}s...</div>
               </div>
             </div>
           )}
 
           {/* FIXED TOPBAR */}
-          <header className="fixed top-0 left-0 right-0 z-40 h-[60px] bg-[#8A2BE2] text-white px-6 py-0 shadow-lg flex items-center justify-between border-b border-purple-700/50">
-            <div className="flex items-center space-x-3">
-              <span className="text-[22px] font-heading font-bold title-glow tracking-wide">Sys Sweep</span>
+          <header className="fixed top-0 left-0 right-0 z-40 h-[58px] bg-[#8A2BE2] text-white px-[22px] py-0 shadow-lg flex items-center justify-between border-b border-purple-700/50">
+            <div className="flex items-center space-x-2">
+              <img
+                src="assets/images/logo-black.png"
+                alt=""
+                aria-hidden="true"
+                draggable="false"
+                className="topbar-logo-image"
+              />
+              <span className="text-[20px] font-heading font-bold title-glow tracking-wide">Sys Sweep</span>
+              <button
+                type="button"
+                onClick={connectionEnabled ? disconnectFromDaemon : connectToDaemon}
+                aria-pressed={connectionEnabled}
+                className={`connect-daemon-button ${connectionEnabled ? 'is-connected' : ''}`}
+              >
+                {connectionEnabled ? 'DISCONNECT' : 'CONNECT'}
+              </button>
             </div>
 
             <div className="flex items-center gap-1">
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
-                <span className="w-3.5 h-3.5 rounded-full bg-[#34d399] shadow-[0_0_8px_#34d399]"></span>
-                <span>Active: <strong className="text-white">{activeCount}</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium text-white">
+                <span className={`w-3 h-3 rounded-full ${connectionStatus === 'connected' ? 'bg-[#34d399] shadow-[0_0_8px_#34d399]' : connectionStatus === 'stale' ? 'bg-amber-400' : 'bg-red-400'}`}></span>
+                <span>{connectionStatus === 'connected' ? 'LIVE' : connectionStatus === 'stale' ? 'STALE' : connectionStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE'}</span>
+                <span>Processes: <strong className="text-white">{activeCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
-                <span className={`material-icons text-xl ${healthColor.textClass}`}>favorite</span>
-                <span>Health: <strong className={healthColor.textClass}>{healthScore}%</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+                <span>Rogues: <strong className="text-white">{rogueCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
-                <span>Rogues: <strong className="text-red-400">{rogueCount}</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+                <span>Leaks: <strong className="text-white">{leakCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
-                <span>Leaks: <strong className="text-[#fb923c]">{leakCount}</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+                <span>Zombies: <strong className="text-white">{zombieCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[15px] font-medium">
-                <span className="material-icons text-[#ffd900] text-xl">coronavirus</span>
-                <span>Zombies: <strong className="text-[#ffd900]">{zombieCount}</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+                <span>Orphans: <strong className="text-white">{orphanCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
-                <span>Orphans: <strong className="text-purple-300">{orphanCount}</strong></span>
-              </div>
-
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[15px] font-medium text-gray-200">
-                <span>Healthy: <strong className="text-[#34d399]">{healthyCount}</strong></span>
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+                <span>Healthy: <strong className="text-white">{healthyCount}</strong></span>
               </div>
 
             </div>
           </header>
 
           {/* MAIN CANVAS: Active Meadow Grid + Side Crypt Column */}
-          <main className="dashboard-main pt-[60px] pb-0 px-6">
-            <div className="toolbar-bottom-glow -mx-6 sticky top-[60px] z-30 bg-dark-card bg-[#121218] p-4 rounded-none border border-slate-800 mb-6 flex flex-nowrap items-center justify-between gap-4 shadow-md">
+          <main className="dashboard-main pt-[58px] pb-0 px-[22px]">
+            <div className="toolbar-bottom-glow -mx-[22px] sticky top-[58px] z-30 bg-dark-card bg-[#121218] p-[14px] rounded-none border border-slate-800 mb-6 flex flex-nowrap items-center justify-between gap-4 shadow-md">
               <div className="toolbar-search-container flex items-center space-x-3">
                 <div className="relative w-full">
-                  <span className="material-icons absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-lg">search</span>
+                  <span className="material-icons absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-[16px]">search</span>
                   <input
                     type="text"
-                    placeholder="Search by process name or PID..."
+                    placeholder="Search all processes by name or PID (max 100)..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-[#1a1a24] text-white pl-10 pr-4 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-purple-500 text-sm"
+                    className="w-full bg-[#1a1a24] text-white pl-[38px] pr-[14px] py-[6px] rounded-lg border border-slate-700 focus:outline-none focus:border-purple-500 text-[13px]"
                   />
                 </div>
               </div>
@@ -827,7 +876,7 @@
                   type="button"
                   onClick={selectAllFilters}
                   aria-pressed={isAllFilterSelected}
-                  className={`filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                  className={`filter-option font-heading px-2 py-1 rounded-lg text-[13px] font-bold transition-all ${
                     isAllFilterSelected
                       ? 'is-selected bg-purple-700 text-white shadow-md'
                       : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
@@ -841,7 +890,7 @@
                       key={category}
                       onClick={() => toggleProcessCategory(category)}
                       aria-pressed={processCategoryFilters.includes(category)}
-                      className={`category-filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                      className={`category-filter-option font-heading px-2 py-1 rounded-lg text-[13px] font-bold transition-all ${
                         processCategoryFilters.includes(category)
                           ? 'is-selected text-white shadow-md'
                           : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
@@ -858,7 +907,7 @@
                       key={cat}
                       onClick={() => toggleFilterCategory(cat)}
                       aria-pressed={filterCategories.includes(cat)}
-                      className={`filter-option font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                      className={`filter-option font-heading px-2 py-1 rounded-lg text-[13px] font-bold transition-all ${
                         filterCategories.includes(cat)
                           ? 'is-selected bg-purple-700 text-white shadow-md'
                           : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
@@ -871,6 +920,17 @@
               </div>
 
             </div>
+
+            {(connectionStatus !== 'connected' || snapshotWarning) && (
+              <div className={`connection-notice ${connectionStatus === 'connected' ? 'is-connected' : ''}`} role="status">
+                <strong>{connectionStatus === 'stale' ? 'STALE DATA' : connectionStatus === 'disconnected' ? 'DAEMON DISCONNECTED' : connectionStatus === 'connecting' ? 'CONNECTING' : 'VISIBILITY NOTE'}:</strong>{' '}
+                {connectionStatus === 'disconnected'
+                  ? 'Start Sys Sweep with its desktop launcher, then press CONNECT. The local daemon must be running.'
+                  : connectionStatus === 'stale'
+                    ? 'The latest process snapshot is old. Reconnect to resume live monitoring.'
+                    : snapshotWarning || 'Waiting for the first process snapshot.'}
+              </div>
+            )}
 
             {/* Split Screen Grid Layout: Active Process Meadow (Left) & Crypt Column (Right) */}
             <div className="process-crypt-layout grid gap-6">
@@ -887,7 +947,7 @@
 
                   return (
                     <div
-                      key={proc.id}
+                      key={proc.identityKey || proc.id}
                       onClick={() => setSelectedProcess(proc)}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
@@ -898,7 +958,7 @@
                       tabIndex={0}
                       role="button"
                       aria-describedby={`process-tooltip-${proc.id}`}
-                      className={`process-card bg-[#121218] bg-dark-card border-2 ${meta.border} rounded-2xl px-5 cursor-pointer hover:scale-[1.02] transition-all shadow-xl relative overflow-hidden group flex flex-col justify-between`}
+                      className={`process-card bg-[#121218] bg-dark-card border-2 ${meta.border} rounded-2xl px-[18px] cursor-pointer hover:scale-[1.02] transition-all shadow-xl relative overflow-hidden group flex flex-col justify-between`}
                     >
                       <div>
                         <div className="process-card-header">
@@ -910,11 +970,11 @@
                               <span className="mt-0.5 block whitespace-nowrap text-gray-subtle text-gray-300 text-[14px] font-ubuntu-mono">PID #{proc.id}</span>
                             </div>
                             <div className="flex shrink-0 flex-col process-card-header-pills gap-1">
-                              <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md text-[13px] font-ubuntu-mono font-semibold border ${meta.badgeBg}`}>
+                              <span className={`shrink-0 whitespace-nowrap px-2 py-[2px] rounded-md text-[12px] font-ubuntu-mono font-semibold border ${meta.badgeBg}`}>
                                 {meta.label}
                               </span>
-                              <span className="process-card-category-pill whitespace-nowrap text-[13px] font-ubuntu-mono px-2.5 py-1 rounded-md bg-slate-800 text-gray-300 border border-slate-700">
-                                {proc.category || 'App/Worker'}
+                              <span className="process-card-category-pill whitespace-nowrap text-[12px] font-ubuntu-mono px-2 py-[2px] rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                                {proc.category || 'System'}
                               </span>
                             </div>
                           </div>
@@ -955,6 +1015,17 @@
                     </div>
                   );
                 })}
+                {activeProcesses.length === 0 && (
+                  <div className="process-empty-state rounded-2xl border border-slate-800 bg-[#121218] p-8 text-center font-ubuntu-mono text-gray-300">
+                    {connectionStatus !== 'connected'
+                      ? 'No live process data. Start the local Sys Sweep daemon to connect.'
+                      : processCategoryFilters.some(category => category !== 'System')
+                        ? 'The daemon currently assigns only the System category. App-specific category filters are retained but have no source data yet.'
+                      : searchQuery.trim()
+                        ? 'No matching process found in the latest snapshot.'
+                        : 'No configured anomalies detected. Healthy processes stay summarized here; search to inspect a process.'}
+                  </div>
+                )}
               </div>
 
               {/* DEDICATED CRYPT COLUMN (Dead / Reaped Processes) */}
@@ -971,7 +1042,7 @@
                           type="button"
                           onClick={() => setChartMode('grouped_bar')}
                           aria-pressed={chartMode === 'grouped_bar'}
-                          className={`chart-mode-button font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                          className={`chart-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold transition-all ${
                             chartMode === 'grouped_bar'
                               ? 'is-active is-selected text-white shadow-md'
                               : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
@@ -984,7 +1055,7 @@
                           type="button"
                           onClick={() => setChartMode('scatter')}
                           aria-pressed={chartMode === 'scatter'}
-                          className={`chart-mode-button font-heading px-2.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                          className={`chart-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold transition-all ${
                             chartMode === 'scatter'
                               ? 'is-active is-selected text-white shadow-md'
                               : 'bg-[#1a1a24] text-gray-300 hover:bg-slate-800'
@@ -1056,18 +1127,18 @@
                   )}
                 </section>
 
-                <div className="crypt-panel bg-[#121218] bg-dark-card border-2 border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col">
+                <div className="crypt-panel bg-[#121218] bg-dark-card border-2 border-slate-800 rounded-2xl p-[14px] shadow-xl flex flex-col">
                   <div className="crypt-section-heading flex items-center justify-start border-b border-slate-800 pb-3 mb-4 text-purple-400">
                     <span className="crypt-section-icon">deceased</span>
-                    <h3 className="crypt-section-title text-left font-heading font-bold text-lg">CRYPT</h3>
-                    <span className="crypt-reaped-count text-[15px] font-ubuntu-mono text-gray-300 bg-slate-900 px-2 py-0.5 rounded-full">
-                      {deadProcesses.length} Reaped
+                    <h3 className="crypt-section-title text-left font-heading font-bold text-[16px]">CRYPT</h3>
+                    <span className="crypt-reaped-count text-[13px] font-epitaph text-white bg-slate-900 px-2 py-0.5 rounded-full">
+                      Resting In Pieces
                     </span>
                   </div>
 
                   <div className="dead-process-list pr-1">
                     {deadProcesses.length === 0 ? (
-                      <div className="text-center py-8 text-gray-500 font-ubuntu-mono text-[15px]">
+                      <div className="text-center py-[30px] text-gray-500 font-ubuntu-mono text-[13px]">
                         No dead processes yet.
                       </div>
                     ) : (
@@ -1075,20 +1146,25 @@
                         <div
                           key={proc.id}
                           onClick={() => setSelectedProcess(proc)}
-                          className="dead-process-card bg-[#0e0e14] border border-slate-800 rounded-xl p-3 cursor-pointer hover:border-slate-600 transition-all flex items-center gap-3"
+                          className="dead-process-card bg-[#0e0e14] border border-slate-800 rounded-xl p-[10px] cursor-pointer hover:border-slate-600 transition-all flex items-center gap-3"
                         >
                           <div className="flex-shrink-0">
-                            <div className="relative top-[3px]">{Avatars.tombstone}</div>
+                            <div className="relative top-[1px]">
+                              <ProcessAvatar
+                                type={proc.previousType || proc.type}
+                                isDead={true}
+                                className="tombstone-avatar-image"
+                              />
+                            </div>
                           </div>
                           <div className="dead-process-card-content">
-                            <h4 className="font-heading font-bold text-[14px] text-white truncate">{proc.name}</h4>
+                            <h4 className="font-heading font-bold text-[13px] text-white truncate">{proc.name}</h4>
                             <div className="flex items-center space-x-2 mt-0.5">
-                              <span className="text-[15px] font-ubuntu-mono text-gray-300">PID #{proc.id}</span>
-                              <span className="text-[14px] font-ubuntu-mono px-2.5 py-0.5 rounded-md bg-slate-900 text-gray-300 border border-slate-800">
+                              <span className="text-[14px] font-ubuntu-mono text-gray-300">PID #{proc.id}</span>
+                              <span className="text-[13px] font-ubuntu-mono px-2 py-0.5 rounded-md bg-slate-900 text-gray-300 border border-slate-800">
                                 {proc.category || 'App/Worker'}
                               </span>
                             </div>
-                            <p className="font-epitaph text-[14px] text-gray-300 mt-1 truncate">Resting in peace</p>
                           </div>
                         </div>
                       ))
@@ -1102,48 +1178,72 @@
           {/* CLOSE-UP TOMBSTONE MODAL */}
           {selectedProcess && (
             <div
-              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-              onClick={() => {
-                setSelectedProcess(null);
-                setShowKillConfirmation(false);
-              }}
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-[14px]"
+              onClick={() => setSelectedProcess(null)}
             >
               <div
-                className={`tombstone-window ${selectedProcess.type !== 'dead' ? 'alive-process-window' : ''}`}
+                className={`tombstone-window ${selectedProcess.type !== 'dead' ? 'alive-process-window' : 'dead-process-window'}`}
                 onClick={(event) => event.stopPropagation()}
               >
                 <button
                   onClick={() => {
                     setSelectedProcess(null);
-                    setShowKillConfirmation(false);
                   }}
-                  className="absolute top-[23px] left-1/2 z-10 -translate-x-1/2 text-gray-200 hover:text-white bg-slate-800 border border-slate-600 rounded-full w-9 h-9 flex items-center justify-center"
+                  className={`absolute ${selectedProcess.type === 'dead' ? 'top-[8px]' : 'top-[21px]'} left-1/2 z-10 -translate-x-1/2 text-gray-200 hover:text-white bg-slate-800 border border-slate-600 rounded-full w-[34px] h-[34px] flex items-center justify-center`}
                   aria-label="Close process details"
                 >
                   ✕
                 </button>
 
                 <div className={`tombstone-body ${selectedProcess.type === 'dead' ? 'dead-tombstone-body' : ''}`}>
+                  {selectedProcess.type === 'dead' && (
+                    <img
+                      src={TOMBSTONE_AVATAR_SOURCES[selectedProcess.previousType || 'healthy'] || TOMBSTONE_AVATAR_SOURCES.healthy}
+                      alt=""
+                      aria-hidden="true"
+                      draggable="false"
+                      className="dead-tombstone-bg-image"
+                    />
+                  )}
+                  <div className={selectedProcess.type === 'dead' ? 'dead-tombstone-overlay' : ''}>
+                  {selectedProcess.type === 'dead' && (
+                    <p className="dead-popup-status font-epitaph text-white">Resting In Pieces</p>
+                  )}
+                  <div className={selectedProcess.type === 'dead' ? 'dead-tombstone-center-group' : ''}>
                   {selectedProcess.type === 'dead' ? (
-                    <div className="text-center pb-4">
-                      <p className="dead-popup-status font-epitaph text-white mb-1">RIP</p>
-                      <div className="inline-block p-0 m-0 leading-none" aria-hidden="true">
-                        {Avatars.tombstone}
+                    <div className="text-center">
+                      <div className="dead-popup-details-card">
+                        <h2 className="dead-popup-name dead-popup-line-highlight font-heading font-bold text-[17px] text-white">
+                          {selectedProcess.name}
+                        </h2>
+                        <p className="dead-popup-pid dead-popup-line-highlight font-ubuntu-mono text-[16px]">
+                          <span>PID</span> <span>#{selectedProcess.id}</span>
+                        </p>
+                        <p className="dead-popup-line-highlight text-gray-300 font-ubuntu-mono text-[16px]">
+                          <span className="text-[#fde68a]">{selectedProcess.category || 'Worker'}</span>
+                          {selectedProcess.parent && (
+                            <>
+                              {' • '}
+                              <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
+                            </>
+                          )}
+                        </p>
+                        <div className="process-popup-stats dead-popup-line-highlight font-ubuntu-mono">
+                          <span><span className="text-gray-300">MEMORY</span> <span className="text-white font-bold">{selectedProcess.memAtDeath ?? selectedProcess.mem} MB</span></span>
+                          <span aria-hidden="true" className="text-gray-500">•</span>
+                          <span><span className="text-gray-300">CPU USAGE</span> <span className="text-white font-bold">{selectedProcess.cpuAtDeath ?? selectedProcess.cpu}%</span></span>
+                          <span aria-hidden="true" className="text-gray-500">•</span>
+                          <span><span className="text-gray-300">LIVED</span> <span className="text-white font-bold">{formatProcessDuration(selectedProcess.time)}</span></span>
+                        </div>
                       </div>
-                      <h2 className="dead-popup-name font-heading font-bold text-[17px] text-white">
-                        {selectedProcess.name}
-                      </h2>
-                      <p className="dead-popup-pid font-ubuntu-mono text-[16px] mt-[2px]">
-                        <span>PID</span> <span>#{selectedProcess.id}</span>
-                      </p>
                     </div>
                   ) : (
                     <div className="text-center pb-4">
                       <div className="flex items-center justify-center gap-2 mb-2">
-                        <span className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md text-[14px] font-ubuntu-mono font-semibold border ${TYPE_META[selectedProcess.type]?.badgeBg || 'bg-slate-800 text-gray-200 border-slate-700'}`}>
+                        <span className={`shrink-0 whitespace-nowrap px-2 py-[2px] rounded-md text-[13px] font-ubuntu-mono font-semibold border ${TYPE_META[selectedProcess.type]?.badgeBg || 'bg-slate-800 text-gray-200 border-slate-700'}`}>
                           {TYPE_META[selectedProcess.type]?.label || selectedProcess.type}
                         </span>
-                        <span className="shrink-0 whitespace-nowrap text-[14px] font-ubuntu-mono px-2.5 py-1 rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                        <span className="shrink-0 whitespace-nowrap text-[13px] font-ubuntu-mono px-2 py-[2px] rounded-md bg-slate-800 text-gray-300 border border-slate-700">
                           {selectedProcess.category || 'Worker'}
                         </span>
                       </div>
@@ -1158,39 +1258,34 @@
                       </p>
                       <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
                         <span className="text-[#fde68a]">{selectedProcess.category || 'Worker'}</span>
-                        {' • '}
-                        <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
+                        {selectedProcess.parent && (
+                          <>
+                            {' • '}
+                            <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
+                          </>
+                        )}
                       </p>
                       <div className="process-popup-stats font-ubuntu-mono">
                         <span><span className="text-gray-300">MEMORY</span> <span className="text-white font-bold">{selectedProcess.mem} MB</span></span>
                         <span aria-hidden="true" className="text-gray-500">•</span>
                         <span><span className="text-gray-300">CPU USAGE</span> <span className="text-white font-bold">{selectedProcess.cpu}%</span></span>
                         <span aria-hidden="true" className="text-gray-500">•</span>
-                        <span><span className="text-gray-300">TIME SPENT</span> <span className="text-white font-bold">{selectedProcess.time}</span></span>
+                        <span><span className="text-gray-300">ALIVE</span> <span className="text-white font-bold">{formatProcessDuration(selectedProcess.time)}</span></span>
                       </div>
                     </div>
                   )}
 
-                  <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[15px] ${selectedProcess.type === 'dead' ? 'text-center' : 'text-left'}`}>
-                    <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[19px] text-center mb-2 border-b border-slate-800 pb-1">
+                  <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-[14px] ${selectedProcess.type === 'dead' ? 'text-center mb-0' : 'text-left mb-[13px]'}`}>
+                    <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[18px] text-center mb-2 border-b border-slate-800 pb-1">
                       {selectedProcess.type === 'dead' ? 'Cause of Death:' : 'Bio:'}
                     </h4>
-                    <p className="process-description text-gray-200 text-[15px] leading-relaxed">
+                    <p className="process-description text-gray-200 text-[14px] leading-relaxed">
                       {selectedProcess.epitaph || selectedProcess.bio}
                     </p>
                   </div>
 
-                  {selectedProcess.type === 'dead' ? (
-                    <div className="bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[19px] text-center font-ubuntu-mono text-[16px]">
-                      <h4 className="tombstone-section-heading font-epitaph text-[19px] mb-2 border-b border-slate-800 pb-1">
-                        Stats
-                      </h4>
-                      <p className="text-gray-200">Memory Leaked: {selectedProcess.memAtDeath ?? selectedProcess.mem} MB</p>
-                      <p className="text-gray-200 break-words">Parent Process: {selectedProcess.parent}</p>
-                      <p className="text-gray-200">Time in Graveyard: {selectedProcess.time}</p>
-                    </div>
-                  ) : (
-                    <div className="bg-[#101018] border border-slate-800 rounded-2xl p-4 mb-[19px] text-left">
+                  {selectedProcess.type !== 'dead' && (
+                    <div className="bg-[#101018] border border-slate-800 rounded-2xl p-[14px] mb-[17px] text-left">
                       <section className="process-guidance-section mb-3">
                         <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Why should I care?</h4>
                         <p className="process-guidance-copy text-gray-200 leading-relaxed">{TYPE_META[selectedProcess.type]?.whyCare}</p>
@@ -1202,53 +1297,31 @@
                     </div>
                   )}
 
-                  {selectedProcess.type !== 'dead' && (
-                    <div className="grid grid-cols-3 gap-3">
-                      <button
-                        onClick={() => handleRepair(selectedProcess)}
-                        className="process-action-button bg-purple-700 hover:bg-purple-600 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
-                      >
-                        <span className="material-icons text-[19px]">cleaning_services</span>
-                        <span>Repair & Patch</span>
-                      </button>
-
-                      <button
-                        onClick={() => setShowKillConfirmation(true)}
-                        className="process-action-button bg-red-700 hover:bg-red-600 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
-                      >
-                        <span className="material-icons text-[19px]">skull</span>
-                        <span>Kill</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleIsolate(selectedProcess)}
-                        className="process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[11px] px-[7px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[16px]"
-                      >
-                        <span className="material-icons text-[19px]">shield</span>
-                        <span>Isolate</span>
-                      </button>
-                    </div>
-                  )}
+                  <p className="rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-center text-sm text-gray-300">
+                    This monitor is read-only. Process actions are unavailable and no host process has been changed.
+                  </p>
+                  </div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
           {/* BOTTOM DRAWER: EPITAPHS */}
-          <footer className="epitaphs-section fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 px-6 py-4 shadow-2xl">
-            <div className="pr-16">
+          <footer className="epitaphs-section fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 px-[22px] py-[14px] shadow-2xl">
+            <div className="pr-[62px]">
               <div className="flex items-center justify-between mb-2">
                 <div className="epitaphs-heading flex items-center space-x-2 text-purple-400">
                   <span className="material-icons epitaphs-icon">history_edu</span>
-                  <h4 className="font-heading font-bold text-lg">EPITAPHS</h4>
+                  <h4 className="font-heading font-bold text-[16px]">EPITAPHS</h4>
                 </div>
-                <span className="text-[13px] text-gray-500 font-ubuntu-mono">LIVE PROCESS FEED</span>
+                <span className="text-[11px] text-gray-500 font-ubuntu-mono">DAEMON STATUS LOG</span>
               </div>
-              <div className="epitaphs-console-body bg-[#07070a] p-3 rounded-xl border border-slate-900 h-24 overflow-y-auto font-ubuntu-mono text-[15px] space-y-1">
+              <div className="epitaphs-console-body bg-[#07070a] p-[10px] rounded-xl border border-slate-900 h-[94px] overflow-y-auto font-ubuntu-mono text-[14px] space-y-1">
                 {logs.map((log, idx) => {
                   const tag = log.match(/^\[(KIRO HOOK|SYSTEM READY)\]/)?.[0] || '';
                   return (
-                    <div key={idx} className="epitaph-log">
+                    <div key={idx} className="epitaph-log" style={{ overflowWrap: 'anywhere' }}>
                       {tag && <span className="epitaph-log-tag">{tag}</span>}
                       {tag ? log.slice(tag.length) : log}
                     </div>
@@ -1259,23 +1332,23 @@
           </footer>
 
           {/* FIXED BOTTOM-RIGHT TOGGLES (STACKED) */}
-          <div className="theme-audio-toggle-stack fixed bottom-6 right-6 z-40 flex flex-col items-center">
+          <div className="theme-audio-toggle-stack fixed bottom-[22px] right-[22px] z-40 flex flex-col items-center">
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
-              className="theme-audio-toggle w-12 h-12 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-full shadow-lg border border-slate-700 flex items-center justify-center transition-all"
+              className="theme-audio-toggle w-[46px] h-[46px] bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-full shadow-lg border border-slate-700 flex items-center justify-center transition-all"
               title="Toggle Light/Dark Theme"
             >
-              <span className="material-icons text-2xl">{isDarkMode ? 'wb_sunny' : 'nightlight_round'}</span>
+              <span className="material-icons text-[22px]">{isDarkMode ? 'wb_sunny' : 'nightlight_round'}</span>
             </button>
 
             <button
               onClick={() => setIsAudioOn(!isAudioOn)}
-              className={`theme-audio-toggle w-12 h-12 rounded-full shadow-lg border flex items-center justify-center transition-all ${
+              className={`theme-audio-toggle w-[46px] h-[46px] rounded-full shadow-lg border flex items-center justify-center transition-all ${
                 isAudioOn ? 'bg-purple-700 text-white border-purple-500' : 'bg-slate-800 text-gray-400 border-slate-700'
               }`}
               title={audioPlaybackBlocked ? 'Music enabled; interact with the page to start playback' : 'Toggle Background Music'}
             >
-              <span className="material-icons text-2xl">{isAudioOn ? 'volume_up' : 'volume_off'}</span>
+              <span className="material-icons text-[22px]">{isAudioOn ? 'volume_up' : 'volume_off'}</span>
             </button>
           </div>
           <audio className="hidden" ref={backgroundMusicRef} src={AMBIENT_MUSIC_SRC} loop={true} preload="auto" />

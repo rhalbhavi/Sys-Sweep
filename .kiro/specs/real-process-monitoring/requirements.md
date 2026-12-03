@@ -2,8 +2,10 @@
 
 ## Goal
 
-Replace sample process data with cautious, read-only host telemetry from the Rust
-daemon. The daemon must not stop, isolate, or modify processes.
+Replace sample process data with cautious host telemetry from the Rust daemon.
+Process termination is permitted only through the explicitly confirmed,
+identity-checked local operation defined below; the daemon must not isolate or
+otherwise modify processes.
 
 ## Requirements
 
@@ -38,11 +40,23 @@ does not expose field-level permission errors, it SHALL state that limitation
 in the snapshot warning.
 
 2.5. WHEN an executable and its visible command-line flags match a built-in
-process-role rule, THE SYSTEM SHALL report a stable role description and the
-executable basename. It SHALL NOT send raw command-line arguments to the
-dashboard or claim that a role description identifies the exact operation
-currently being performed. For unmatched or inaccessible metadata, it SHALL
-report that the role is unknown.
+process-role rule, THE SYSTEM SHALL report a stable role description, the
+executable basename, and a display name that distinguishes known main,
+window-renderer, and background-service processes. It SHALL NOT send raw
+command-line arguments to the dashboard or claim that a role description
+identifies the exact operation currently being performed. For unmatched or
+inaccessible metadata, it SHALL report that the role is unknown and use the
+operating-system process name as its display name.
+
+2.6. THE SYSTEM SHALL assign process categories using conservative executable
+and allowlisted helper-flag rules. Categories SHALL be limited to Security,
+App/Worker, Database, Container, Net/Web, and System. Unmatched executables
+SHALL use the broad App/Worker category; categories SHALL NOT determine anomaly
+classification.
+
+2.7. WHEN a user selects one or more process categories, THE API SHALL apply
+that category filter before limiting healthy candidate records to the top 18.
+Summary counts SHALL continue to describe all visible processes.
 
 ### 3. Cautious classification
 
@@ -73,10 +87,12 @@ issue in the available data. The dashboard SHALL not present this label as a
 guarantee that the process is safe or functioning correctly.
 
 3.7. THE SYSTEM SHALL keep healthy processes in sampling and aggregate counts.
-Default dashboard snapshots and event streams SHALL include at most the six
+Default dashboard snapshots and event streams SHALL include at most the 18
 healthy processes with the highest CPU usage, using memory as a tie-breaker,
-alongside any anomalies. A search may return matching process records, with a
-maximum of 100 results and at most six healthy records.
+alongside any anomalies. The dashboard SHALL display at most six healthy cards
+and chart entries, retaining their identities as metrics fluctuate while they
+remain in the bounded candidate set. A search may return matching process
+records, with a maximum of 100 results and at most 18 healthy records.
 
 3.8. On Linux, THE SYSTEM SHALL count user-space process leaders once and
 exclude both user threads and kernel tasks from process totals and
@@ -88,8 +104,11 @@ THE DASHBOARD SHALL retain the last received snapshot and report a stale or
 connecting state. It SHALL clear live records when the user disconnects.
 
 3.10. THE DASHBOARD SHALL show no more than six healthy cards and chart entries
-alongside anomaly records. It SHALL continue to show the aggregate healthy
-count and preserve the existing toolbar filters.
+alongside anomaly records. Metric updates SHALL refresh their details without
+repeatedly hiding and remounting the same cards. The chart SHALL remain visible
+after the first snapshot and animate bar updates and reordering. The dashboard
+SHALL continue to show the aggregate healthy count and preserve the existing
+toolbar filters.
 
 3.11. THE SYSTEM SHALL report kernel tasks as a separate informational count;
 it SHALL NOT include them in active/healthy process totals or anomaly records.
@@ -97,6 +116,21 @@ it SHALL NOT include them in active/healthy process totals or anomaly records.
 3.12. THE DAEMON SHALL continue sampling at its configured interval, while the
 DASHBOARD SHALL update visible metrics, process cards, and charts no more often
 than once every three seconds by default.
+
+3.13. WHEN a process is reaped into the Crypt, THE DASHBOARD SHALL preserve its
+tombstone across later live snapshots and SHALL NOT restore the same process
+identity to the active cards. A new process reusing the PID has a distinct
+identity and SHALL remain visible.
+
+3.14. WHEN a healthy process is selected, THE DASHBOARD SHALL omit the Repair &
+Patch action and center the remaining two actions.
+
+3.15. THE DASHBOARD SHALL calculate the Health percentage as the number of
+healthy user-space process leaders divided by the total visible user-space
+process leaders in the latest complete snapshot. The calculation SHALL include
+processes omitted from cards by category filters or the six-card healthy limit,
+and SHALL exclude kernel tasks. WHEN no process snapshot is available, the
+Health percentage SHALL display as unavailable rather than imply a score.
 
 ### 4. Local access and privacy
 
@@ -107,16 +141,27 @@ dashboard and API from the same origin.
 persist snapshots by default.
 
 4.3. THE SYSTEM SHALL expose read-only snapshot and event-stream operations
-only. Process-control endpoints are out of scope for this feature.
+and one local process-termination operation: `POST /api/v1/processes/terminate`.
+No other process-control routes are permitted in this milestone.
 
 4.4. WHEN the user selects Connect, THE DASHBOARD SHALL open the local event
 stream and update live process data. WHEN the user selects Disconnect, THE
 DASHBOARD SHALL close its event stream and clear live process cards without
 stopping the daemon.
 
-4.5. WHEN a later feature proposes a process-control endpoint, it SHALL define
-confirmation, permission handling, identity revalidation, and platform support
-before implementation.
+4.5. WHEN a user confirms termination, THE DASHBOARD SHALL submit the selected
+PID and start time. THE DAEMON SHALL verify that identity in its latest snapshot
+and revalidate the operating-system process start time before sending the
+platform termination signal. A stale or reused PID SHALL be rejected.
+
+4.6. THE DAEMON SHALL target only the selected process, SHALL NOT request
+elevation, and SHALL report permission denial or unsupported termination
+explicitly. It SHALL NOT claim termination succeeded until the process exits or
+is observed as a zombie.
+
+4.7. WHEN the selected process is the Sys Sweep daemon itself, THE DAEMON SHALL
+acknowledge the request, stop its event stream, and shut down so monitoring
+ends.
 
 ### 5. Errors and recovery
 

@@ -5,8 +5,9 @@ fileMatchPattern: ["daemon/**/*.rs", "daemon/Cargo.toml"]
 
 # Rust Portability and Safety
 
-- Keep the daemon read-only. Do not terminate, isolate, signal, or modify host
-  processes from sampling or classification code.
+- Keep sampling and classification read-only. The sole permitted process
+  control is the user-confirmed, identity-checked termination route; do not add
+  isolate, repair, patch, or other host-modification routes.
 - Target Windows, Linux, and macOS. Prefer portable `sysinfo` APIs; isolate any
   unavoidable OS-specific behavior behind explicit platform checks and tests.
 - Treat process status, parent visibility, and memory fields as platform- and

@@ -13,16 +13,18 @@
   and isolated spikes.
 - [ ] Represent unavailable fields and permission-limited reads explicitly.
 - [ ] Add Windows, Linux, and macOS build/test coverage.
-- [ ] Add stable process-role descriptions from executable basenames and
+- [x] Add stable process-role descriptions from executable basenames and
   allowlisted command-line flags. Keep the role catalog in the monitoring spec,
   never send raw arguments to the dashboard, and use an explicit unknown
   fallback instead of guessing.
+- [x] Assign conservative process categories from executable names and
+  allowlisted helper flags; use App/Worker as the broad unmatched category.
 
 ## Local API and dashboard
 
 - [x] Add a same-origin HTTP server bound exclusively to `127.0.0.1`.
-- [x] Implement `GET /api/v1/snapshot` and `GET /api/v1/events` without
-  process-control endpoints.
+- [x] Implement `GET /api/v1/snapshot`, `GET /api/v1/events`, and the confirmed
+  local termination route with PID/start-time revalidation.
 - [x] Surface sampling errors, visibility warnings, stale snapshots, and daemon
   disconnection distinctly in the dashboard.
 - [x] Replace dashboard mock snapshots with the live read-only API and preserve
@@ -30,12 +32,16 @@
 - [x] Hide healthy process cards by default, show aggregate counts, and bound
   API search results. Keep explicit Healthy and category filters available.
 - [ ] Add API integration coverage and verify behavior with large process lists.
-- [ ] For future real actions, log only daemon-confirmed results, including
-  denied permissions and failures.
+- [x] Log confirmed termination, pending requests, permission denials, and
+  failures with the targeted process identity.
+- [x] Preserve reaped process cards across live snapshots so the same process
+  identity cannot return to active cards.
+- [x] Hide Repair & Patch for healthy processes and center the remaining
+  actions.
 
-## Future actions (separate safety review required)
+## Future actions
 
-- [ ] Define confirmation and permission behavior before adding process
-  termination.
+- [x] Require confirmation, no-elevation behavior, and process identity
+  revalidation before termination.
 - [ ] Define and report per-OS isolation support before offering isolation.
 - [ ] Keep repair guidance advisory; do not modify programs automatically.

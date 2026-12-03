@@ -8,7 +8,8 @@ Pass `--stdout` to use the earlier NDJSON output mode.
 ## Architecture
 
 - **Rust daemon:** owns OS sampling, stable process identities, conservative
-  classification, and the local read-only API.
+  classification, and the same-origin loopback API, including the single
+  confirmed process-termination operation.
 - **Dashboard:** connects to the local event stream on user request and presents
   connected, stale, disconnected, visibility-warning, and classification
   states. Disconnecting the dashboard does not stop the daemon. It must not
@@ -29,8 +30,10 @@ Each process record contains:
 {
   "identity": { "pid": 42, "start_time_unix_secs": 1700000000 },
   "name": "worker",
+  "display_name": "gnome-shell (desktop shell)",
   "executable_name": "gnome-shell",
   "role_description": "GNOME desktop shell; manages the desktop interface, windows, workspaces, notifications, and compositing.",
+  "category": "System",
   "parent_pid": 1,
   "cpu_percent": 12.5,
   "memory_bytes": 104857600,
@@ -44,32 +47,65 @@ Each process record contains:
 
 Role descriptions explain what a program is generally for; they do not claim
 to identify the exact operation it is performing at this moment. The daemon
-should derive a role from the executable basename and only the command-line
-flags needed to distinguish a known helper process. It must not send raw
-command-line arguments to the dashboard because arguments can contain private
-values. The dashboard should render the daemon-provided role text without
-embedding a process-role catalog in `index.html`.
+should derive a role and card display name from the executable basename and
+only the command-line flags needed to distinguish a known helper process. It
+must not send raw command-line arguments to the dashboard because arguments
+can contain private values. The dashboard should render the daemon-provided
+role text and display name without embedding a process-role catalog in
+`index.html`.
 
 Initial catalog entries:
 
-| Executable and recognized arguments | Stable role description |
-| --- | --- |
-| `gnome-shell` | GNOME desktop shell; provides the desktop interface and manages window switching, workspaces, notifications, and compositing. |
-| Chrome/Chromium `--type=renderer` | Browser renderer; processes web page content and runs page scripts. |
-| Chrome/Chromium `--type=gpu-process` | Browser graphics process; handles hardware-accelerated drawing and video. |
-| Chrome/Chromium `--type=utility` with network utility subtype | Browser network service; handles network requests for browser components and pages. |
-| VS Code `--type=renderer` | Code editor window renderer; displays the editor interface and workbench. |
-| VS Code `--type=utility` with `node.mojom.NodeService` subtype | Code editor Node.js service; runs extension-host or other editor background services. |
-| `systemd` | System or user service manager, selected using its visible `--user` flag. |
-| `systemd-journald` | System log service; collects and manages system and service logs. |
-| `dbus-daemon` / `dbus-broker` | D-Bus message bus; routes local messages between desktop and system services. |
-| Python executable | Python runtime; runs a script, module, or application. |
+| Executable and recognized arguments | Card display name | Stable role description |
+| --- | --- | --- |
+| `gnome-shell` | `gnome-shell (desktop shell)` | GNOME desktop shell; provides the desktop interface and manages window switching, workspaces, notifications, and compositing. |
+| Kiro `--type=renderer` | `kiro (window)` | Kiro window renderer displays the IDE workbench and editor interface. |
+| Kiro `--type=gpu-process` | `kiro (background service)` | Kiro graphics process handles hardware-accelerated drawing for the IDE. |
+| Kiro `--type=utility` with network utility subtype | `kiro (background service)` | Kiro network service handles requests made by the IDE and its features. |
+| Kiro `--type=utility` with `node.mojom.NodeService` subtype | `kiro (background service)` | Kiro Node.js service runs IDE background work, including extension-related services. |
+| Other Kiro `--type=utility` or `--type=zygote` | `kiro (background service)` | Kiro background utility supports isolated IDE services and helper processes. |
+| Kiro with no helper-process flag | `kiro (desktop IDE)` | Kiro desktop IDE is a VS Code-based development environment with agentic capabilities, including editor tools, project context, chat, specs, and steering. See [Kiro IDE documentation](https://kiro.dev/docs/ide/). |
+| `dockerd` | `dockerd (background service)` | Docker daemon; manages Docker containers and related engine resources such as images, networks, and volumes, and serves Docker Engine API requests. See [Docker dockerd documentation](https://docs.docker.com/reference/cli/dockerd/). |
+| Chrome/Chromium with no `--type` argument | `chrome (browser)` | Browser process; manages browser windows, tabs, and application services. |
+| Chrome/Chromium `--type=renderer` | `chrome (renderer)` | Browser renderer; processes web page content and runs page scripts. |
+| Chrome/Chromium `--type=gpu-process` | `chrome (GPU service)` | Browser graphics process; handles hardware-accelerated drawing and video. |
+| Chrome/Chromium `--type=utility` with network utility subtype | `chrome (network service)` | Browser network service; handles network requests for browser components and pages. |
+| Other Chrome/Chromium `--type=utility` or `--type=zygote` | `chrome (background service)` | Browser background utility or process launcher. |
+| VS Code `--type=renderer` | `vscode (window)` | Code editor window renderer; displays the editor interface and workbench. |
+| VS Code `--type=utility`, `--type=gpu-process`, `--type=zygote`, or extension-host argument | `vscode (background service)` | Code editor background service; runs utility, graphics, process-launch, or extension-host work. |
+| VS Code with no helper-process flag | `vscode (main process)` | Code editor main process; manages editor windows and application services. |
+| `dconf-service` | `dconf-service (settings service)` | D-Bus-activated GNOME settings service that reads and writes desktop settings in the dconf database; it may start on demand. See [GNOME dconf documentation](https://help.gnome.org/system-admin-guide/dconf.html). |
+| `dconf` | `dconf (settings tool)` | Command-line utility for reading and changing GNOME dconf settings. See [dconf overview](https://manpages.ubuntu.com/manpages/noble/man7/dconf.7.html). |
+| `systemd` | `systemd (background service)` | System or user service manager, selected using its visible `--user` flag. |
+| `systemd-journald` | `systemd-journald (background service)` | System log service; collects and manages system and service logs. |
+| `systemd-logind` | `systemd-logind (background service)` | Tracks logged-in users and desktop sessions, and handles session and seat actions such as sleep or power requests. |
+| `systemd-udevd` / `udevd` | Executable name plus `(background service)` | Device manager; receives kernel device events and manages device nodes and associated rules. |
+| `dbus-daemon` / `dbus-broker` | Executable name plus `(background service)` | D-Bus message bus; routes local messages between desktop and system services. |
+| `NetworkManager` | `NetworkManager (background service)` | Manages network devices and connections such as wired, Wi-Fi, and VPN links. |
+| `systemd-resolved` | `systemd-resolved (background service)` | Local DNS and name-resolution service for applications and system components. |
+| `polkitd` | `polkitd (background service)` | PolicyKit authorization service; checks whether a user or process may perform privileged actions. |
+| `gdm`, `gdm3`, or `lightdm` | Executable name plus `(background service)` | Display manager; starts the graphical login screen and desktop session. |
+| `pipewire` | `pipewire (background service)` | Multimedia service that routes audio and video streams between applications and devices. |
+| `wireplumber` | `wireplumber (background service)` | PipeWire session manager; applies desktop policy to audio and video devices and streams. |
+| `udisksd` | `udisksd (background service)` | Disk and storage service that exposes operations such as device discovery and mounting to desktop applications. |
+| `upowerd` | `upowerd (background service)` | Power-device service; reports battery and power-source state to the desktop. |
+| `gnome-keyring-daemon` | `gnome-keyring-daemon (background service)` | GNOME credentials service; stores and provides secrets such as passwords and keys to applications. |
+| `xdg-desktop-portal` or `xdg-document-portal` | Executable name plus `(background service)` | Desktop integration service that provides applications with mediated access to desktop features and user-selected files. |
+| `avahi-daemon` | `avahi-daemon (background service)` | Local network discovery service using mDNS/DNS-SD. |
+| Python executable | Executable name | Python runtime; runs a script, module, or application. |
 | `bash`, `zsh`, `fish`, or `sh` | Command-line shell; runs commands and scripts for a user or service. |
 
 When no catalog rule matches, report that the role is unknown from available
 process metadata. Do not guess a role from a truncated process name. Keep role
 descriptions separate from CPU, memory, and anomaly evidence so a stable role
 cannot be mistaken for live activity.
+
+Process categories use conservative executable-name rules and allowlisted
+helper flags. Known security, database, container, network/web, and operating
+system services receive their matching toolbar category. Other executables use
+the broad `App/Worker` category rather than being labeled `System` without
+evidence. These categories are for navigation and do not affect anomaly
+classification.
 
 The classifier applies these rules in order:
 
@@ -94,13 +130,18 @@ The local interface is:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/snapshot` | Return summary counts and anomalies. `?search=...` searches visible processes (up to 100 records); `?include_healthy=true` adds the top 15 healthy processes. |
-| `GET` | `/api/v1/events` | Stream summary counts and anomaly snapshots as SSE. |
+| `GET` | `/api/v1/snapshot` | Return summary counts and anomalies plus a bounded buffer of up to 18 healthy candidates. `?search=...` searches visible processes (up to 100 records); `?category=...` filters records by category before applying the healthy candidate limit. |
+| `GET` | `/api/v1/events` | Stream summary counts and category-filtered anomaly snapshots as SSE. |
+| `POST` | `/api/v1/processes/terminate?pid=...&start_time_unix_secs=...` | After dashboard confirmation, terminate only the selected process identity; return confirmed, pending, or error status. |
 
-Both operations are read-only. The daemon serves the dashboard and API from the
-same origin, binds only to `127.0.0.1`, and rejects non-local hosts/origins.
-There is no wildcard CORS policy. This feature adds no
-`POST`, `PUT`, or `DELETE` process-control routes.
+Snapshot and event-stream operations are read-only. The termination operation
+is the sole process-control route. It requires the PID plus start time from the
+latest snapshot, rechecks the live OS process identity, sends the platform
+termination signal without requesting elevation, and reports permission or
+platform failures. It targets one process; it does not request process-tree
+termination. Terminating the daemon itself acknowledges the request before the
+daemon stops and closes the stream. The server binds only to `127.0.0.1`,
+rejects non-local hosts/origins, and has no wildcard CORS policy.
 
 When no initial sample is available, the API returns:
 
@@ -136,17 +177,31 @@ The Connect button opens the SSE stream and Disconnect closes it. The dashboard
 distinguishes live, stale, and disconnected data and displays the snapshot
 visibility warning. It consumes server-provided classifications and reasons,
 sorts by current CPU usage, and keys cards by PID plus start time. Healthy
-processes are summarized and hidden by default; the Healthy filter shows at most
-15, and searching reveals at most 100 matches. Existing action controls remain
-demo-only: they update only the dashboard and must clearly log that no host
-process changed. No real process-control request reaches the daemon.
+processes are summarized and hidden by default; the API sends a bounded buffer
+of up to 18 healthy candidates while the dashboard displays at most six. It
+retains the displayed healthy process identities while they remain in that
+buffer, so metric changes update their cards without repeatedly replacing
+them. The chart remains visible after its first snapshot and animates metric
+updates and bar reordering. Searching reveals at most 100 matches. Healthy process details omit
+Repair & Patch and center the remaining action buttons. Kill requires explicit
+confirmation and submits the selected PID plus start time. The daemon reports
+confirmed termination, pending termination, denial, or stale identity; the UI
+logs the corresponding outcome. Reaped process identities remain in the Crypt
+across later snapshots and cannot reappear as active cards. Isolation and
+Repair & Patch remain demo-only and must clearly log that no host-side change
+occurred.
+
+The Health percentage is the ratio of healthy user-space process leaders to
+all visible user-space process leaders in the latest complete snapshot. It is
+independent of the process cards currently rendered and excludes kernel tasks.
+With no snapshot, the dashboard displays Health as unavailable.
 
 ## Epitaphs activity log
 
-The Epitaphs console displays daemon status and timestamped demo action results.
-Future real action support must log daemon-confirmed outcomes, including
-permission denial or failure; it must not log success when the request was only
-submitted. Repair guidance remains advisory.
+The Epitaphs console displays daemon status, timestamped demo action results,
+and process termination outcomes. It logs confirmed exit separately from a
+signal request that is still pending, permission denial, or failure. Repair
+guidance remains advisory.
 
 ## Validation strategy
 

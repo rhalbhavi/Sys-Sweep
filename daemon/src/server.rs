@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
-use sysinfo::System;
+use sysinfo::{Pid, Signal, System};
 
 const DEFAULT_PORT: u16 = 8765;
-const DEFAULT_HEALTHY_LIMIT: usize = 6;
+const DEFAULT_HEALTHY_LIMIT: usize = 18;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_REQUEST_BYTES: usize = 8192;
 
@@ -21,6 +21,7 @@ struct StreamState {
     snapshot: Option<SystemSnapshot>,
     error: Option<String>,
     version: u64,
+    shutting_down: bool,
 }
 
 type SharedState = Arc<(Mutex<StreamState>, Condvar)>;
@@ -61,21 +62,32 @@ struct ErrorDetail<'a> {
     retryable: bool,
 }
 
+#[derive(Serialize)]
+struct ActionResponse {
+    status: &'static str,
+    message: String,
+}
+
 pub(crate) fn run(interval: Duration) -> Result<(), Box<dyn Error>> {
     let state: SharedState = Arc::new((Mutex::new(StreamState::default()), Condvar::new()));
     let sampler_state = Arc::clone(&state);
     thread::spawn(move || sample_forever(sampler_state, interval));
 
     let listener = TcpListener::bind(("127.0.0.1", DEFAULT_PORT))?;
+    listener.set_nonblocking(true)?;
     eprintln!("Sys Sweep dashboard: http://127.0.0.1:{DEFAULT_PORT}");
-    for incoming in listener.incoming() {
-        match incoming {
-            Ok(stream) => {
+    loop {
+        if state.0.lock().map(|guard| guard.shutting_down).unwrap_or(true) {
+            break;
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
                 let client_state = Arc::clone(&state);
                 thread::spawn(move || {
                     let _ = handle_connection(stream, client_state);
                 });
             }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(50)),
             Err(error) => eprintln!("Local connection failed: {error}"),
         }
     }
@@ -116,11 +128,17 @@ fn handle_connection(mut stream: TcpStream, state: SharedState) -> io::Result<()
     if !is_loopback_host(host) || origin.is_some_and(|value| !is_loopback_origin(value)) {
         return response(&mut stream, 403, "Forbidden", "text/plain", "Local requests only\n");
     }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if method == "POST" {
+        return match path {
+            "/api/v1/processes/terminate" => serve_terminate(&mut stream, &state, query),
+            _ => response(&mut stream, 404, "Not Found", "text/plain", "Not found\n"),
+        };
+    }
     if method != "GET" {
-        return response(&mut stream, 405, "Method Not Allowed", "text/plain", "GET only\n");
+        return response(&mut stream, 405, "Method Not Allowed", "text/plain", "GET or POST only\n");
     }
 
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match path {
         "/api/v1/snapshot" => serve_snapshot(&mut stream, &state, query),
         "/api/v1/events" => serve_events(stream, state, query),
@@ -128,6 +146,103 @@ fn handle_connection(mut stream: TcpStream, state: SharedState) -> io::Result<()
         _ if path.starts_with("/assets/") => serve_static(&mut stream, path),
         _ => response(&mut stream, 404, "Not Found", "text/plain", "Not found\n"),
     }
+}
+
+fn serve_terminate(stream: &mut TcpStream, state: &SharedState, query: &str) -> io::Result<()> {
+    let params = query_params(query);
+    let Some(pid) = params.get("pid").and_then(|value| value.parse::<u32>().ok()) else {
+        return action_error(stream, 400, "invalid_pid", "A valid process ID is required.");
+    };
+    let Some(start_time) = params.get("start_time_unix_secs").and_then(|value| value.parse::<u64>().ok()) else {
+        return action_error(stream, 400, "invalid_identity", "The process start time is required.");
+    };
+
+    {
+        let (lock, changed) = &**state;
+        let mut guard = match lock.lock() {
+            Ok(guard) => guard,
+            Err(_) => return action_error(stream, 500, "state_unavailable", "The daemon state is unavailable."),
+        };
+        let identity_is_current = guard.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.processes.iter().any(|process| {
+                process.identity.pid == pid && process.identity.start_time_unix_secs == start_time
+            })
+        });
+        if !identity_is_current {
+            return action_error(stream, 409, "stale_process", "That process identity is no longer in the latest snapshot. Refresh and try again.");
+        }
+
+        if pid == std::process::id() {
+            guard.shutting_down = true;
+            guard.version = guard.version.wrapping_add(1);
+            changed.notify_all();
+            return action_response(
+                stream,
+                200,
+                "daemon_stopping",
+                "The Sys Sweep daemon is stopping. Live monitoring will disconnect.",
+            );
+        }
+    }
+
+    let target_pid = Pid::from(pid as usize);
+    let mut system = System::new();
+    system.refresh_processes();
+    let Some(process) = system.process(target_pid) else {
+        return action_error(stream, 409, "process_exited", "The selected process has already exited.");
+    };
+    if process.start_time() != start_time {
+        return action_error(stream, 409, "pid_reused", "That PID now belongs to a different process. Refresh before trying again.");
+    }
+    if format!("{:?}", process.status()).eq_ignore_ascii_case("zombie") {
+        return action_error(stream, 409, "process_exited", "The process has already stopped and is waiting for its parent to reap it.");
+    }
+    match process.kill_with(Signal::Term) {
+        None => return action_error(stream, 501, "termination_unsupported", "This operating system does not support the requested termination signal."),
+        Some(false) => return action_error(stream, 403, "termination_denied", "The operating system denied the termination request."),
+        Some(true) => {}
+    }
+
+    let mut terminated = false;
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(100));
+        if !system.refresh_process(target_pid) {
+            terminated = true;
+            break;
+        }
+        if let Some(process) = system.process(target_pid) {
+            if process.start_time() != start_time || format!("{:?}", process.status()).eq_ignore_ascii_case("zombie") {
+                terminated = true;
+                break;
+            }
+        }
+    }
+    if terminated {
+        action_response(stream, 200, "terminated", "The selected process has exited.")
+    } else {
+        action_response(stream, 202, "termination_requested", "The termination signal was sent; the process has not exited yet.")
+    }
+}
+
+fn action_response(stream: &mut TcpStream, code: u16, status: &'static str, message: &str) -> io::Result<()> {
+    let body = serde_json::to_vec(&ActionResponse { status, message: message.to_owned() }).map_err(io::Error::other)?;
+    let reason = if code == 202 { "Accepted" } else { "OK" };
+    response_bytes(stream, code, reason, "application/json; charset=utf-8", &body)
+}
+
+fn action_error(stream: &mut TcpStream, code: u16, error_code: &'static str, message: &'static str) -> io::Result<()> {
+    let body = serde_json::to_vec(&ApiError {
+        error: ErrorDetail { code: error_code, message, retryable: code == 409 },
+    }).map_err(io::Error::other)?;
+    let reason = match code {
+        400 => "Bad Request",
+        403 => "Forbidden",
+        409 => "Conflict",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        _ => "Error",
+    };
+    response_bytes(stream, code, reason, "application/json; charset=utf-8", &body)
 }
 
 fn read_request(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
@@ -212,6 +327,9 @@ fn serve_snapshot(stream: &mut TcpStream, state: &SharedState, query: &str) -> i
 fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
     let params = query_params(query);
     let search = params.get("search").map(|value| value.to_lowercase()).filter(|value| !value.is_empty());
+    let categories = params.get("category")
+        .map(|value| value.split(',').map(str::to_owned).collect::<std::collections::HashSet<_>>())
+        .unwrap_or_default();
     let kernel_tasks = snapshot.kernel_task_count;
     let all_processes = snapshot.processes;
     let mut processes = all_processes.clone();
@@ -224,8 +342,21 @@ fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
         suspected_leak: processes.iter().filter(|p| p.classification == ProcessClassification::SuspectedLeak).count(),
         rogue: 0,
     };
+    if !categories.is_empty() {
+        processes.retain(|process| categories.contains(&process.category));
+    }
     if let Some(search) = search {
-        processes.retain(|process| process.name.to_lowercase().contains(&search) || process.identity.pid.to_string().contains(&search));
+        let search_terms: Vec<&str> = match search.as_str() {
+            "vscode" => vec!["code", "code-oss", "code-insiders"],
+            "sys-sweep-daemon" => vec!["sys-sweep-daemon", "sys-sweep-daemo"],
+            _ => vec![search.as_str()],
+        };
+        processes.retain(|process| {
+            let name = process.name.to_lowercase();
+            let executable_name = process.executable_name.to_lowercase();
+            search_terms.iter().any(|term| name.contains(term) || executable_name.contains(term))
+                || process.identity.pid.to_string().contains(&search)
+        });
         let mut anomalies = processes.iter().filter(|process| process.classification != ProcessClassification::Healthy).cloned().collect::<Vec<_>>();
         let mut healthy = processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
         anomalies.sort_by(|left, right| {
@@ -243,9 +374,9 @@ fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
         anomalies.extend(healthy);
         processes = anomalies;
     } else {
-        let mut anomalies = all_processes.iter().filter(|process| process.classification != ProcessClassification::Healthy).cloned().collect::<Vec<_>>();
+        let mut anomalies = processes.iter().filter(|process| process.classification != ProcessClassification::Healthy).cloned().collect::<Vec<_>>();
         anomalies.sort_by(|left, right| right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal));
-        let mut healthy = all_processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
+        let mut healthy = processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
         healthy.sort_by(|left, right| {
             right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
@@ -295,20 +426,21 @@ fn url_decode(value: &str) -> Option<String> {
 }
 
 fn serve_events(mut stream: TcpStream, state: SharedState, query: &str) -> io::Result<()> {
-    let params = query_params(query);
-    let include_healthy = params.get("include_healthy").is_some_and(|value| value == "true");
     let mut last_version = None;
     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Content-Type-Options: nosniff\r\n\r\n")?;
     stream.flush()?;
     loop {
         let (lock, changed) = &*state;
-        let (version, snapshot, error) = {
+        let (version, snapshot, error, shutting_down) = {
             let guard = lock.lock().map_err(|_| io::Error::other("snapshot lock poisoned"))?;
             let guard = if last_version == Some(guard.version) {
                 changed.wait_timeout(guard, Duration::from_secs(15)).map_err(|_| io::Error::other("snapshot lock poisoned"))?.0
             } else { guard };
-            (guard.version, guard.snapshot.clone(), guard.error.clone())
+            (guard.version, guard.snapshot.clone(), guard.error.clone(), guard.shutting_down)
         };
+        if shutting_down {
+            break;
+        }
         if last_version != Some(version) {
             last_version = Some(version);
             if let Some(error) = error.as_ref() {
@@ -318,7 +450,6 @@ fn serve_events(mut stream: TcpStream, state: SharedState, query: &str) -> io::R
                 write!(stream, "event: sampling-error\ndata: {payload}\n\n")?;
                 stream.flush()?;
             } else if let Some(snapshot) = snapshot {
-                let query = if include_healthy { "include_healthy=true" } else { "" };
                 let payload = serde_json::to_string(&filtered_snapshot(snapshot, query)).map_err(io::Error::other)?;
                 write!(stream, "event: snapshot\ndata: {payload}\n\n")?;
                 stream.flush()?;
@@ -328,6 +459,7 @@ fn serve_events(mut stream: TcpStream, state: SharedState, query: &str) -> io::R
             stream.flush()?;
         }
     }
+    Ok(())
 }
 
 fn serve_static(stream: &mut TcpStream, path: &str) -> io::Result<()> {

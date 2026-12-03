@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::env;
 use std::error::Error;
 use std::io::{self, Write};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sysinfo::{Process, System, ThreadKind};
@@ -26,6 +27,8 @@ use sysinfo::{Process, System, ThreadKind};
 //   "processes": [{
 //     "identity": { "pid": 42, "start_time_unix_secs": 1700000000 },
 //     "name": "worker",
+//     "executable_name": "worker",
+//     "role_description": "Role unknown from available process metadata.",
 //     "parent_pid": 1,
 //     "cpu_percent": 12.5,
 //     "memory_bytes": 104857600,
@@ -46,6 +49,10 @@ pub(crate) struct ProcessIdentity {
 pub(crate) struct ProcessSnapshot {
     pub(crate) identity: ProcessIdentity,
     pub(crate) name: String,
+    pub(crate) display_name: String,
+    pub(crate) executable_name: String,
+    pub(crate) role_description: String,
+    pub(crate) category: String,
     pub(crate) parent_pid: Option<u32>,
     pub(crate) cpu_percent: f32,
     pub(crate) memory_bytes: u64,
@@ -68,6 +75,16 @@ pub(crate) struct SystemSnapshot {
 
 // Process Stats - Converts borrowed sysinfo data into owned fields for stable JSON serialization.
 fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
+    let executable_name = process
+        .exe()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| process.name().to_owned());
+    let role_description = describe_process_role(&executable_name, process.cmd());
+    let display_name = display_process_name(process.name(), &executable_name, process.cmd());
+    let category = classify_process_category(&executable_name, process.cmd()).to_owned();
+
     ProcessSnapshot {
         identity: ProcessIdentity {
             pid,
@@ -75,6 +92,10 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
         },
         // Copy the borrowed name into the snapshot.
         name: process.name().to_owned(),
+        display_name,
+        executable_name,
+        role_description,
+        category,
         // None means the parent PID was not available from the OS.
         parent_pid: process.parent().map(|parent| parent.as_u32()),
         // CPU usage can exceed 100% when a process uses multiple cores.
@@ -86,6 +107,279 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
         classification: ProcessClassification::Healthy,
         classification_reason: Some("No configured anomaly was detected in the available process data.".to_owned()),
     }
+}
+
+fn classify_process_category(executable_name: &str, args: &[String]) -> &'static str {
+    let normalized_name = executable_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(executable_name)
+        .to_ascii_lowercase();
+    let name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
+
+    if matches!(name,
+        "polkitd" | "gnome-keyring-daemon" | "sudo" | "su" | "auditd" | "fail2ban-server" | "clamd" |
+        "freshclam" | "ufw" | "firewalld" | "apparmor_parser" | "usbguard-daemon"
+    ) || name.starts_with("clamav-") {
+        return "Security";
+    }
+
+    if matches!(name,
+        "postgres" | "postmaster" | "mysqld" | "mariadbd" | "mongod" |
+        "mongos" | "redis-server" | "memcached" | "couchdb" | "influxd" |
+        "clickhouse-server" | "cockroach"
+    ) {
+        return "Database";
+    }
+
+    if matches!(name,
+        "dockerd" | "containerd" | "containerd-shim" | "podman" | "conmon" |
+        "runc" | "crio" | "kubelet" | "kube-proxy" | "buildkitd"
+    ) || name.starts_with("containerd-shim-") || name.starts_with("docker-proxy") {
+        return "Container";
+    }
+
+    if matches!(name,
+        "chrome" | "chromium" | "chromium-browser" | "google-chrome" |
+        "google-chrome-stable" | "firefox" | "firefox-esr" | "brave" |
+        "brave-browser" | "msedge" | "microsoft-edge" | "opera" | "vivaldi" |
+        "nginx" | "apache2" | "httpd" | "caddy" | "lighttpd" | "haproxy" |
+        "sshd" | "ssh" | "curl" | "wget" | "networkmanager" |
+        "wpa_supplicant" | "systemd-resolved" | "systemd-networkd" |
+        "avahi-daemon" | "dnsmasq"
+    ) || (matches!(name, "code" | "code-oss" | "code-insiders")
+        && has_option_value(args, "--utility-sub-type", "network.mojom.NetworkService")) {
+        return "Net/Web";
+    }
+
+    if matches!(name,
+        "systemd" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
+        "dbus-daemon" | "dbus-broker" | "dbus-broker-launch" | "init" | "udevd" |
+        "dconf-service" |
+        "cron" | "crond" | "rsyslogd" | "gdm" | "gdm3" | "lightdm" |
+        "gnome-shell" | "xorg" | "xwayland" | "pulseaudio" | "pipewire" |
+        "wireplumber" | "upowerd" | "udisksd" | "xdg-desktop-portal" |
+        "xdg-document-portal"
+    ) {
+        return "System";
+    }
+
+    "App/Worker"
+}
+
+fn describe_process_role(executable_name: &str, args: &[String]) -> String {
+    let normalized_name = executable_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(executable_name)
+        .to_ascii_lowercase();
+    let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
+
+    if normalized_name == "gnome-shell" {
+        return "GNOME Shell provides the desktop interface, including window management, workspaces, notifications, and compositing.".to_owned();
+    }
+    if matches!(normalized_name, "kiro" | "kiro-ide") {
+        if has_option_value(args, "--type", "renderer") {
+            return "Kiro window renderer displays the IDE workbench and editor interface.".to_owned();
+        }
+        if has_option_value(args, "--type", "gpu-process") {
+            return "Kiro graphics process handles hardware-accelerated drawing for the IDE.".to_owned();
+        }
+        if has_option_value(args, "--utility-sub-type", "network.mojom.NetworkService") {
+            return "Kiro network service handles requests made by the IDE and its features.".to_owned();
+        }
+        if has_option_value(args, "--utility-sub-type", "node.mojom.NodeService") {
+            return "Kiro Node.js service runs IDE background work, including extension-related services.".to_owned();
+        }
+        if has_option_value(args, "--type", "utility") || has_option_value(args, "--type", "zygote") {
+            return "Kiro background utility supports isolated IDE services and helper processes.".to_owned();
+        }
+        return "Kiro desktop IDE is a VS Code-based development environment with agentic coding features, including editor tools, project context, chat, and spec-driven workflows.".to_owned();
+    }
+    if normalized_name == "dockerd" {
+        return "Docker daemon manages Docker containers and related engine resources such as images, networks, and volumes, and serves Docker Engine API requests.".to_owned();
+    }
+    if normalized_name == "dconf-service" {
+        return "D-Bus-activated GNOME settings service that reads and writes desktop settings in the dconf database; it may start on demand when an application accesses settings.".to_owned();
+    }
+    if normalized_name == "dconf" {
+        return "Command-line utility for reading and changing GNOME dconf settings.".to_owned();
+    }
+
+    let system_service_role = match normalized_name {
+        "systemd-logind" => Some("Tracks logged-in users and desktop sessions, and handles session and seat actions such as sleep or power requests."),
+        "systemd-udevd" | "udevd" => Some("Device manager that receives kernel device events and manages device nodes and associated rules."),
+        "networkmanager" => Some("Manages network devices and connections such as wired, Wi-Fi, and VPN links."),
+        "systemd-resolved" => Some("Local DNS and name-resolution service for applications and system components."),
+        "polkitd" => Some("PolicyKit authorization service that checks whether a user or process may perform privileged actions."),
+        "gdm" | "gdm3" | "lightdm" => Some("Display manager that starts the graphical login screen and desktop session."),
+        "pipewire" | "pulseaudio" => Some("Multimedia service that routes audio and video streams between applications and devices."),
+        "wireplumber" => Some("PipeWire session manager that applies desktop policy to audio and video devices and streams."),
+        "udisksd" => Some("Disk and storage service that provides device discovery and mounting operations to desktop applications."),
+        "upowerd" => Some("Power-device service that reports battery and power-source state to the desktop."),
+        "gnome-keyring-daemon" => Some("GNOME credentials service that stores and provides secrets such as passwords and keys to applications."),
+        "xdg-desktop-portal" | "xdg-document-portal" => Some("Desktop integration service that provides applications with mediated access to desktop features and user-selected files."),
+        "avahi-daemon" => Some("Local network discovery service using mDNS and DNS-SD."),
+        "dbus-broker-launch" => Some("D-Bus message-bus launcher that starts the broker used for local communication between services."),
+        _ => None,
+    };
+    if let Some(description) = system_service_role {
+        return description.to_owned();
+    }
+
+    let is_chromium = matches!(
+        normalized_name,
+        "chrome" | "chromium" | "chromium-browser" | "google-chrome" | "google-chrome-stable"
+    );
+    let is_vscode = matches!(normalized_name, "code" | "code-oss" | "code-insiders");
+
+    if is_chromium || is_vscode {
+        let app = if is_vscode { "Visual Studio Code" } else { "Chrome/Chromium" };
+        if has_option_value(args, "--type", "renderer") {
+            return if is_vscode {
+                "Visual Studio Code window renderer displays the editor interface and workbench.".to_owned()
+            } else {
+                "Chrome/Chromium renderer processes web page content and runs page scripts.".to_owned()
+            };
+        }
+        if has_option_value(args, "--type", "gpu-process") {
+            return format!("{app} graphics process handles hardware-accelerated drawing and video.");
+        }
+        if has_option_value(args, "--type", "zygote") {
+            return format!("{app} process launcher starts isolated helper processes.");
+        }
+        if has_option_value(args, "--type", "utility") {
+            if has_option_value(args, "--utility-sub-type", "network.mojom.NetworkService") {
+                return format!("{app} network service handles network requests for browser components and pages.");
+            }
+            if is_vscode && has_option_value(args, "--utility-sub-type", "node.mojom.NodeService") {
+                return "Visual Studio Code Node.js service runs editor background services, including extension-related services.".to_owned();
+            }
+            return format!("{app} utility process provides a background service for the application.");
+        }
+        return if is_vscode {
+            "Visual Studio Code is a source-code editor; this process manages editor windows or application services.".to_owned()
+        } else {
+            "Chrome/Chromium is a web browser; this process manages browser windows, tabs, or application services.".to_owned()
+        };
+    }
+
+    match normalized_name {
+        "systemd" if has_argument(args, "--user") => "systemd manages services in the current user session.".to_owned(),
+        "systemd" => "systemd manages system services and startup tasks.".to_owned(),
+        "systemd-journald" => "systemd-journald collects and manages system and service logs.".to_owned(),
+        "dbus-daemon" | "dbus-broker" => "The D-Bus message bus routes local messages between desktop and system services.".to_owned(),
+        name if name.starts_with("python") => "Python runs a script, module, or application.".to_owned(),
+        "bash" | "zsh" | "fish" | "sh" => "This command-line shell runs commands and scripts for a user or service.".to_owned(),
+        _ => "Role unknown from available process metadata.".to_owned(),
+    }
+}
+
+fn has_argument(args: &[String], expected: &str) -> bool {
+    args.iter().any(|arg| arg == expected)
+}
+
+fn has_option_value(args: &[String], option: &str, value: &str) -> bool {
+    let combined = format!("{option}={value}");
+    args.iter().enumerate().any(|(index, arg)| {
+        arg == &combined || (arg == option && args.get(index + 1).is_some_and(|next| next == value))
+    })
+}
+
+fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -> String {
+    let normalized_name = executable_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(executable_name)
+        .to_ascii_lowercase();
+    let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
+
+    if normalized_name == "gnome-shell" {
+        return "gnome-shell (desktop shell)".to_owned();
+    }
+    if normalized_name == "dockerd" {
+        return "dockerd (background service)".to_owned();
+    }
+    if matches!(normalized_name, "dconf-service") {
+        return "dconf-service (settings service)".to_owned();
+    }
+    if normalized_name == "dconf" {
+        return "dconf (settings tool)".to_owned();
+    }
+    if matches!(normalized_name, "sys-sweep-daemo" | "sys-sweep-daemon") {
+        return "sys-sweep-daemon (background service)".to_owned();
+    }
+    if matches!(normalized_name,
+        "systemd" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
+        "dbus-daemon" | "dbus-broker" | "dbus-broker-launch"
+    ) {
+        return format!("{normalized_name} (background service)");
+    }
+    if matches!(normalized_name,
+        "networkmanager" | "systemd-resolved" | "polkitd" | "gdm" | "gdm3" | "lightdm" |
+        "pipewire" | "pulseaudio" | "wireplumber" | "udisksd" | "upowerd" |
+        "gnome-keyring-daemon" | "xdg-desktop-portal" | "xdg-document-portal" | "avahi-daemon" |
+        "udevd"
+    ) {
+        if normalized_name == "networkmanager" {
+            return "NetworkManager (background service)".to_owned();
+        }
+        return format!("{normalized_name} (background service)");
+    }
+
+    if matches!(normalized_name, "kiro" | "kiro-ide") {
+        if has_option_value(args, "--type", "renderer") {
+            return "kiro (window)".to_owned();
+        }
+        if has_option_value(args, "--type", "utility")
+            || has_option_value(args, "--type", "gpu-process")
+            || has_option_value(args, "--type", "zygote")
+            || has_option_value(args, "--utility-sub-type", "node.mojom.NodeService")
+            || args.iter().any(|arg| arg.contains("extensionHost") || arg.contains("extension-host"))
+        {
+            return "kiro (background service)".to_owned();
+        }
+        return "kiro (desktop IDE)".to_owned();
+    }
+
+    let is_vscode = matches!(normalized_name, "code" | "code-oss" | "code-insiders");
+    let is_chrome = matches!(
+        normalized_name,
+        "chrome" | "chromium" | "chromium-browser" | "google-chrome" | "google-chrome-stable"
+    );
+
+    if is_vscode {
+        let role = if has_option_value(args, "--type", "renderer") {
+            "window"
+        } else if has_option_value(args, "--type", "utility")
+            || has_option_value(args, "--type", "gpu-process")
+            || has_option_value(args, "--type", "zygote")
+            || has_argument(args, "--ms-enable-electron-run-as-node")
+            || args.iter().any(|arg| arg.contains("extensionHost") || arg.contains("extension-host"))
+        {
+            "background service"
+        } else {
+            "main process"
+        };
+        return format!("vscode ({role})");
+    }
+
+    if is_chrome {
+        let role = if has_option_value(args, "--type", "renderer") {
+            "renderer"
+        } else if has_option_value(args, "--type", "gpu-process") {
+            "GPU service"
+        } else if has_option_value(args, "--utility-sub-type", "network.mojom.NetworkService") {
+            "network service"
+        } else if has_option_value(args, "--type", "utility") || has_option_value(args, "--type", "zygote") {
+            "background service"
+        } else {
+            "browser"
+        };
+        return format!("chrome ({role})");
+    }
+
+    os_name.to_owned()
 }
 
 pub(crate) fn snapshot(system: &System) -> Result<SystemSnapshot, Box<dyn Error>> {

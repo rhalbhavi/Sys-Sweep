@@ -11,3 +11,10 @@ classification alone.
 
 Kiro Agent Hooks automate Kiro development-session events such as running tests
 when an agent stops. They do not receive operating-system process events.
+
+In the current application, state-specific “Why should I care?” and
+“Recommended action” copy is stored in `TYPE_META` in `index.html`; this spec
+defines the policy that copy should follow. There is no autonomous Kiro agent
+handling user processes. Repair & Patch and Isolate are simulated dashboard
+actions. Kill is handled by the local daemon only after explicit user
+confirmation and PID/start-time validation.

@@ -1,8 +1,10 @@
 <div align="center">
 
+  <img width="1920" height="489" alt="image" src="https://github.com/user-attachments/assets/5e40c6f1-3f2b-4732-8999-1e3d25ab28aa" />
+
   ## A system monitoring daemon that continuously hunts rogue processes, detects memory leaks, and identifies zombie and orphan processes while keeping an eye on your system's health and resource usage.
   
-  Combining real-time monitoring, Kiro-powered AI process classification and anomaly detection, resource visualization, and interactive process management, Sys Sweep makes the invisible activity beneath your OS visible, understandable, and actionable.
+  Combining **real-time monitoring, Kiro-powered AI process classification and anomaly detection, resource visualization, and interactive process management**, Sys Sweep makes the invisible activity beneath your OS **visible, understandable, and actionable.**
 
 </div>
 

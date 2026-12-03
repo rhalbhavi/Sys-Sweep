@@ -6,6 +6,11 @@ inclusion: always
 
 - The Rust daemon owns OS sampling and classification; the browser dashboard
   presents daemon-provided snapshots and must not invent process classifications.
+- Keep the stable process-role catalog and its executable/argument matching
+  rules in the monitoring spec. When this planned feature is implemented, the
+  daemon should derive role text and the dashboard should render it generically;
+  never send raw command-line arguments to the dashboard. Do not claim a role
+  description identifies the exact operation currently occurring.
 - Keep process identity as PID plus Unix-epoch start time across the daemon/API/UI.
 - The planned API is read-only, same-origin, and loopback-only. Do not add a
   remote listener, wildcard CORS, or process-control routes in the monitoring

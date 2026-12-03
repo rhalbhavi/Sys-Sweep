@@ -2,10 +2,10 @@ use crate::{ProcessIdentity, SystemSnapshot};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const LEAK_WINDOW_SAMPLES: usize = 5;
-const LEAK_WINDOW_MIN_SECS: u64 = 4;
-const LEAK_MIN_ABSOLUTE_GROWTH_BYTES: u64 = 16 * 1024 * 1024;
-const LEAK_MIN_RELATIVE_GROWTH_PERCENT: u64 = 10;
+const LEAK_WINDOW_SAMPLES: usize = 30;
+const LEAK_WINDOW_MIN_SECS: u64 = 29;
+const LEAK_MIN_ABSOLUTE_GROWTH_BYTES: u64 = 64 * 1024 * 1024;
+const LEAK_MIN_RELATIVE_GROWTH_PERCENT: u64 = 20;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +21,7 @@ struct ProcessHistory {
     memory_samples: VecDeque<(u64, u64)>,
     previous_parent_pid: Option<u32>,
     orphaned: bool,
+    suspected_leak: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +57,7 @@ impl ClassificationTracker {
             while history.memory_samples.len() > LEAK_WINDOW_SAMPLES {
                 history.memory_samples.pop_front();
             }
+            history.suspected_leak |= has_sustained_memory_growth(&history.memory_samples);
 
             let (classification, reason) = if process.os_status.eq_ignore_ascii_case("zombie") {
                 (
@@ -67,10 +69,10 @@ impl ClassificationTracker {
                     ProcessClassification::Orphan,
                     Some("A previously observed parent process exited while this process remained.".to_owned()),
                 )
-            } else if has_sustained_memory_growth(&history.memory_samples) {
+            } else if history.suspected_leak {
                 (
                     ProcessClassification::SuspectedLeak,
-                    Some("Memory increased steadily across multiple samples; this is a signal to investigate, not proof of a leak.".to_owned()),
+                    Some("Memory rose substantially for at least 30 seconds and met the sustained-growth rule. This is a signal to investigate, not proof of a leak.".to_owned()),
                 )
             } else {
                 (ProcessClassification::Healthy, Some("No configured anomaly was detected in the available process data.".to_owned()))
@@ -108,11 +110,13 @@ fn has_sustained_memory_growth(samples: &VecDeque<(u64, u64)>) -> bool {
         return false;
     }
 
-    if !samples
+    let intervals = samples.len() - 1;
+    let increasing_intervals = samples
         .iter()
         .zip(samples.iter().skip(1))
-        .all(|(previous, next)| next.1 > previous.1)
-    {
+        .filter(|(previous, next)| next.1 > previous.1)
+        .count();
+    if increasing_intervals * 5 < intervals * 4 {
         return false;
     }
 
@@ -152,6 +156,7 @@ mod tests {
             sampled_at_unix_secs,
             host_os: "linux",
             uptime_secs: 100,
+            kernel_task_count: 0,
             cpu_percent: 0.0,
             total_memory_bytes: 1024,
             used_memory_bytes: 512,
@@ -206,52 +211,43 @@ mod tests {
     }
 
     #[test]
-    fn leak_requires_five_increasing_samples_and_a_minimum_elapsed_time() {
+    fn leak_requires_sustained_growth_over_thirty_seconds() {
         let mut tracker = ClassificationTracker::default();
-        let mut final_classification = ProcessClassification::Healthy;
         let start_memory = 100 * 1024 * 1024;
 
-        for offset in 0..5 {
+        for offset in 0..30 {
             let mut snapshot = sample(
                 10 + offset,
                 vec![process(
                     20,
                     Some(1),
-                    start_memory + offset * 5 * 1024 * 1024,
+                    start_memory + offset * 3 * 1024 * 1024,
                     "Run",
                 )],
             );
             tracker.classify(&mut snapshot);
-            final_classification = snapshot.processes[0].classification.clone();
 
-            if offset < 4 {
-                assert_eq!(
-                    final_classification,
-                    ProcessClassification::Healthy
-                );
+            if offset < 29 {
+                assert_eq!(snapshot.processes[0].classification, ProcessClassification::Healthy);
+            }
+
+            if offset == 29 {
+                assert_eq!(snapshot.processes[0].classification, ProcessClassification::SuspectedLeak);
             }
         }
-
-        assert_eq!(
-            final_classification,
-            ProcessClassification::SuspectedLeak
-        );
     }
 
     #[test]
     fn a_single_memory_spike_does_not_count_as_sustained_growth() {
         let mut tracker = ClassificationTracker::default();
         let start_memory = 100 * 1024 * 1024;
-        let memory_samples = [
-            start_memory,
-            start_memory + 20 * 1024 * 1024,
-            start_memory,
-            start_memory,
-            start_memory,
-        ];
-
         let mut final_snapshot = None;
-        for (offset, memory) in memory_samples.into_iter().enumerate() {
+        for offset in 0..30 {
+            let memory = if offset == 1 {
+                start_memory + 80 * 1024 * 1024
+            } else {
+                start_memory
+            };
             let mut snapshot = sample(
                 10 + offset as u64,
                 vec![process(20, Some(1), memory, "Run")],
@@ -267,19 +263,18 @@ mod tests {
     }
 
     #[test]
-    fn growth_must_span_four_seconds_and_meet_the_minimum_threshold() {
+    fn growth_must_span_thirty_seconds_and_meet_the_minimum_threshold() {
         let start_memory = 100 * 1024 * 1024;
-        let growth_per_sample = 5 * 1024 * 1024;
         let mut tracker = ClassificationTracker::default();
         let mut final_snapshot = None;
 
-        for (offset, sampled_at) in [10, 11, 12, 12, 13].into_iter().enumerate() {
+        for offset in 0..30 {
             let mut snapshot = sample(
-                sampled_at,
+                10 + (offset as u64 / 2),
                 vec![process(
                     20,
                     Some(1),
-                    start_memory + offset as u64 * growth_per_sample,
+                    start_memory + offset as u64 * 3 * 1024 * 1024,
                     "Run",
                 )],
             );
@@ -294,15 +289,14 @@ mod tests {
 
         let mut tracker = ClassificationTracker::default();
         let mut final_snapshot = None;
-        let growth_per_sample = (15 * 1024 * 1024) / 4;
 
-        for offset in 0..5 {
+        for offset in 0..30 {
             let mut snapshot = sample(
                 10 + offset,
                 vec![process(
                     20,
                     Some(1),
-                    start_memory + offset * growth_per_sample,
+                    start_memory + offset * 1024 * 1024,
                     "Run",
                 )],
             );
@@ -314,5 +308,24 @@ mod tests {
             final_snapshot.unwrap().processes[0].classification,
             ProcessClassification::Healthy
         );
+    }
+
+    #[test]
+    fn suspected_leak_remains_visible_after_growth_stops() {
+        let mut tracker = ClassificationTracker::default();
+        let start_memory = 100 * 1024 * 1024;
+
+        for offset in 0..30 {
+            let mut snapshot = sample(
+                10 + offset,
+                vec![process(20, Some(1), start_memory + offset * 3 * 1024 * 1024, "Run")],
+            );
+            tracker.classify(&mut snapshot);
+        }
+
+        let mut settled_snapshot = sample(40, vec![process(20, Some(1), start_memory, "Run")]);
+        tracker.classify(&mut settled_snapshot);
+
+        assert_eq!(settled_snapshot.processes[0].classification, ProcessClassification::SuspectedLeak);
     }
 }

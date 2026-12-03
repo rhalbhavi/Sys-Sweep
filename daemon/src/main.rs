@@ -13,7 +13,7 @@ use std::error::Error;
 use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use sysinfo::{Process, System};
+use sysinfo::{Process, System, ThreadKind};
 
 // JSON output shape (one object per line):
 // {
@@ -59,6 +59,7 @@ pub(crate) struct SystemSnapshot {
     pub(crate) sampled_at_unix_secs: u64,
     pub(crate) host_os: &'static str,
     pub(crate) uptime_secs: u64,
+    pub(crate) kernel_task_count: usize,
     pub(crate) cpu_percent: f32,
     pub(crate) total_memory_bytes: u64,
     pub(crate) used_memory_bytes: u64,
@@ -91,9 +92,17 @@ pub(crate) fn snapshot(system: &System) -> Result<SystemSnapshot, Box<dyn Error>
     let sampled_at_unix_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)?
         .as_secs();
+    let kernel_task_count = system
+        .processes()
+        .values()
+        .filter(|process| process.thread_kind() == Some(ThreadKind::Kernel))
+        .count();
     let mut processes = system
         .processes()
         .iter()
+        // sysinfo exposes Linux tasks (threads) in the process map too. Keep
+        // user-space process leaders, but omit user and kernel thread entries.
+        .filter(|(_, process)| process.thread_kind().is_none())
         .map(|(pid, process)| process_snapshot(pid.as_u32(), process))
         .collect::<Vec<_>>();
     processes.sort_by_key(|process| process.identity.pid);
@@ -102,6 +111,7 @@ pub(crate) fn snapshot(system: &System) -> Result<SystemSnapshot, Box<dyn Error>
         sampled_at_unix_secs,
         host_os: env::consts::OS,
         uptime_secs: System::uptime(),
+        kernel_task_count,
         cpu_percent: system.global_cpu_info().cpu_usage(),
         total_memory_bytes: system.total_memory(),
         used_memory_bytes: system.used_memory(),

@@ -13,6 +13,10 @@
   and isolated spikes.
 - [ ] Represent unavailable fields and permission-limited reads explicitly.
 - [ ] Add Windows, Linux, and macOS build/test coverage.
+- [ ] Add stable process-role descriptions from executable basenames and
+  allowlisted command-line flags. Keep the role catalog in the monitoring spec,
+  never send raw arguments to the dashboard, and use an explicit unknown
+  fallback instead of guessing.
 
 ## Local API and dashboard
 

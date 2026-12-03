@@ -523,9 +523,55 @@
     .epitaphs-section {
       background-color: #1e293b;
     }
+    .epitaphs-section.fixed {
+      padding-bottom: 17px;
+    }
+    .epitaphs-resize-handle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      left: 0;
+      z-index: 1;
+      display: flex;
+      height: 14px;
+      align-items: center;
+      justify-content: center;
+      cursor: ns-resize;
+      touch-action: none;
+      outline: none;
+    }
+    .epitaphs-resize-handle::before {
+      content: '';
+      width: 42px;
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(203, 213, 225, 0.45);
+      transition: background-color 0.15s ease, width 0.15s ease;
+    }
+    .epitaphs-resize-handle:hover::before,
+    .epitaphs-resize-handle:focus-visible::before {
+      width: 52px;
+      background: rgba(216, 180, 254, 0.9);
+    }
+    .epitaphs-section.is-resized {
+      display: flex;
+      flex-direction: column;
+    }
+    .epitaphs-section.is-resized .epitaphs-content {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+    }
+    .epitaphs-section.is-resized .epitaphs-console-body {
+      flex: 1;
+      height: auto;
+      min-height: 94px;
+    }
     .epitaphs-console-body {
-      width: calc(100% + 32px);
-      margin-left: -16px;
+      width: 100%;
+      margin-left: -5px;
+      margin-bottom: 3px;
     }
     .epitaphs-section::before {
       content: '';

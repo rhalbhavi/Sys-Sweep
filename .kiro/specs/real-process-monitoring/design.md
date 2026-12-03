@@ -29,6 +29,8 @@ Each process record contains:
 {
   "identity": { "pid": 42, "start_time_unix_secs": 1700000000 },
   "name": "worker",
+  "executable_name": "gnome-shell",
+  "role_description": "GNOME desktop shell; manages the desktop interface, windows, workspaces, notifications, and compositing.",
   "parent_pid": 1,
   "cpu_percent": 12.5,
   "memory_bytes": 104857600,
@@ -38,19 +40,53 @@ Each process record contains:
 }
 ```
 
+## Stable process-role descriptions
+
+Role descriptions explain what a program is generally for; they do not claim
+to identify the exact operation it is performing at this moment. The daemon
+should derive a role from the executable basename and only the command-line
+flags needed to distinguish a known helper process. It must not send raw
+command-line arguments to the dashboard because arguments can contain private
+values. The dashboard should render the daemon-provided role text without
+embedding a process-role catalog in `index.html`.
+
+Initial catalog entries:
+
+| Executable and recognized arguments | Stable role description |
+| --- | --- |
+| `gnome-shell` | GNOME desktop shell; provides the desktop interface and manages window switching, workspaces, notifications, and compositing. |
+| Chrome/Chromium `--type=renderer` | Browser renderer; processes web page content and runs page scripts. |
+| Chrome/Chromium `--type=gpu-process` | Browser graphics process; handles hardware-accelerated drawing and video. |
+| Chrome/Chromium `--type=utility` with network utility subtype | Browser network service; handles network requests for browser components and pages. |
+| VS Code `--type=renderer` | Code editor window renderer; displays the editor interface and workbench. |
+| VS Code `--type=utility` with `node.mojom.NodeService` subtype | Code editor Node.js service; runs extension-host or other editor background services. |
+| `systemd` | System or user service manager, selected using its visible `--user` flag. |
+| `systemd-journald` | System log service; collects and manages system and service logs. |
+| `dbus-daemon` / `dbus-broker` | D-Bus message bus; routes local messages between desktop and system services. |
+| Python executable | Python runtime; runs a script, module, or application. |
+| `bash`, `zsh`, `fish`, or `sh` | Command-line shell; runs commands and scripts for a user or service. |
+
+When no catalog rule matches, report that the role is unknown from available
+process metadata. Do not guess a role from a truncated process name. Keep role
+descriptions separate from CPU, memory, and anomaly evidence so a stable role
+cannot be mistaken for live activity.
+
 The classifier applies these rules in order:
 
 1. `zombie` only when the OS status explicitly says zombie.
 2. `orphan` only when the process and its parent were observed previously and
    the parent subsequently disappears while the child remains.
-3. `suspected_leak` only after five strictly increasing resident-memory samples
-   spanning at least four seconds and meeting the greater of 16 MiB or 10% of
-   the first sample.
+3. `suspected_leak` only after 30 samples spanning at least 29 seconds, with
+   memory increasing in at least 80% of sample intervals and total resident
+   memory growth meeting the greater of 64 MiB or 20% of the first sample. Once
+   detected, the label remains until that process identity exits.
 4. Otherwise, `healthy`, meaning only that no configured anomaly matched.
 
 Classifications are evidence labels, not proof of malicious activity or a
 memory leak. A process name is never sufficient to classify a process as rogue.
-The tracker drops history after a process identity disappears.
+The tracker drops history after a process identity disappears. On Linux,
+individual task/thread entries are filtered so each process leader is recorded
+once.
 
 ## Local API contract
 

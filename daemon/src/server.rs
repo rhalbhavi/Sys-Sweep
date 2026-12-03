@@ -12,7 +12,7 @@ use std::time::Duration;
 use sysinfo::System;
 
 const DEFAULT_PORT: u16 = 8765;
-const DEFAULT_HEALTHY_LIMIT: usize = 15;
+const DEFAULT_HEALTHY_LIMIT: usize = 6;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_REQUEST_BYTES: usize = 8192;
 
@@ -28,6 +28,7 @@ type SharedState = Arc<(Mutex<StreamState>, Condvar)>;
 #[derive(Serialize)]
 struct Counts {
     total_visible: usize,
+    kernel_tasks: usize,
     healthy: usize,
     zombie: usize,
     orphan: usize,
@@ -211,12 +212,12 @@ fn serve_snapshot(stream: &mut TcpStream, state: &SharedState, query: &str) -> i
 fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
     let params = query_params(query);
     let search = params.get("search").map(|value| value.to_lowercase()).filter(|value| !value.is_empty());
-    let include_healthy = params.get("include_healthy").is_some_and(|value| value == "true");
-    let max_healthy = if search.is_some() { MAX_SEARCH_RESULTS } else { DEFAULT_HEALTHY_LIMIT };
+    let kernel_tasks = snapshot.kernel_task_count;
     let all_processes = snapshot.processes;
     let mut processes = all_processes.clone();
     let counts = Counts {
         total_visible: processes.len(),
+        kernel_tasks,
         healthy: processes.iter().filter(|p| p.classification == ProcessClassification::Healthy).count(),
         zombie: processes.iter().filter(|p| p.classification == ProcessClassification::Zombie).count(),
         orphan: processes.iter().filter(|p| p.classification == ProcessClassification::Orphan).count(),
@@ -225,26 +226,33 @@ fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
     };
     if let Some(search) = search {
         processes.retain(|process| process.name.to_lowercase().contains(&search) || process.identity.pid.to_string().contains(&search));
-        processes.sort_by(|left, right| {
-            let left_anomaly = left.classification != ProcessClassification::Healthy;
-            let right_anomaly = right.classification != ProcessClassification::Healthy;
-            right_anomaly.cmp(&left_anomaly)
-                .then_with(|| right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal))
+        let mut anomalies = processes.iter().filter(|process| process.classification != ProcessClassification::Healthy).cloned().collect::<Vec<_>>();
+        let mut healthy = processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
+        anomalies.sort_by(|left, right| {
+            right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
+                .then_with(|| left.identity.pid.cmp(&right.identity.pid))
         });
-        processes.truncate(MAX_SEARCH_RESULTS);
+        healthy.sort_by(|left, right| {
+            right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
+                .then_with(|| left.identity.pid.cmp(&right.identity.pid))
+        });
+        anomalies.truncate(MAX_SEARCH_RESULTS.saturating_sub(DEFAULT_HEALTHY_LIMIT));
+        healthy.truncate(DEFAULT_HEALTHY_LIMIT);
+        anomalies.extend(healthy);
+        processes = anomalies;
     } else {
         let mut anomalies = all_processes.iter().filter(|process| process.classification != ProcessClassification::Healthy).cloned().collect::<Vec<_>>();
         anomalies.sort_by(|left, right| right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal));
-        if include_healthy {
-            let mut healthy = all_processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
-            healthy.sort_by(|left, right| {
-                right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
-            });
-            healthy.truncate(max_healthy);
-            anomalies.extend(healthy);
-        }
+        let mut healthy = all_processes.into_iter().filter(|process| process.classification == ProcessClassification::Healthy).collect::<Vec<_>>();
+        healthy.sort_by(|left, right| {
+            right.cpu_percent.partial_cmp(&left.cpu_percent).unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| right.memory_bytes.cmp(&left.memory_bytes))
+                .then_with(|| left.identity.pid.cmp(&right.identity.pid))
+        });
+        healthy.truncate(DEFAULT_HEALTHY_LIMIT);
+        anomalies.extend(healthy);
         processes = anomalies;
     }
 

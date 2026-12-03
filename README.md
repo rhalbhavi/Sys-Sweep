@@ -4,9 +4,30 @@
 
 </div>
 
+## Read-only Rust sampler
 
+The first daemon milestone samples system and process telemetry on Windows, Linux,
+and macOS. It does not terminate, isolate, or modify processes. Each snapshot is
+written as one JSON object per line (NDJSON), including process ID and start time
+so a reused PID has a distinct identity.
 
+Run it from the project root:
 
+```sh
+cargo run --manifest-path daemon/Cargo.toml
+```
+
+Snapshots are emitted once per second. To change the interval, pass a positive
+number of milliseconds:
+
+```sh
+cargo run --manifest-path daemon/Cargo.toml -- --interval-ms 2000
+```
+
+The output includes each process's name, parent PID, CPU percentage, memory in
+bytes, OS-reported status, and start time, as well as host CPU, memory, and uptime.
+The dashboard still uses its existing sample data; connecting it to the daemon is
+a later milestone.
 
 
 

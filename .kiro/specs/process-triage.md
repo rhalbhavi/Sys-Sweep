@@ -5,7 +5,7 @@ Explain process states and triage actions in clear, beginner-friendly language.
 
 ## Process States
 - **Zombie**: Finished its work, but its parent has not removed its entry from the process list.
-- **Orphan**: Its parent stopped, so the system took over the process. It may no longer have a program watching over it.
+- **Orphan**: Its parent stopped, so the system took over the process. It may no longer have a program watching over it. It is an abandoned process.
 - **Leaking**: Keeps using more memory without freeing it, which can slow down your computer.
 - **Rogue**: An unexpected program that may be using more system resources than normal.
 - **Dead**: Stopped and removed from the active process list.

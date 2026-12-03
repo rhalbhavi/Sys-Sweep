@@ -1,6 +1,6 @@
 <div align="center">
-
-  <img width="1920" height="489" alt="image" src="https://github.com/user-attachments/assets/5e40c6f1-3f2b-4732-8999-1e3d25ab28aa" />
+  
+  <img width="1919" height="485" alt="image" src="https://github.com/user-attachments/assets/6087465a-590d-4d6e-a6a2-a75e8be0e97b" />
 
   ## A system monitoring daemon that continuously hunts rogue processes, detects memory leaks, and identifies zombies and orphans while watching your system's health and resource usage.
   

@@ -7,11 +7,6 @@
       font-family: 'Varela Round', sans-serif;
       font-size: 18px;
       background-color: #0b0b10;
-      background-image: url("assets/images/bg/index_dark.png");
-      background-position: center;
-      background-repeat: no-repeat;
-      background-attachment: fixed;
-      background-size: cover;
       color: #e2e8f0;
       overflow-x: auto;
     }
@@ -335,9 +330,6 @@
     .toolbar-bottom-glow {
       border-bottom: 1px solid rgba(255, 255, 255, 0.18);
       box-shadow: 0 3px 8px rgba(255, 255, 255, 0.1);
-      background-color: rgba(18, 18, 24, 0.72) !important;
-      -webkit-backdrop-filter: blur(8px);
-      backdrop-filter: blur(8px);
       top: 60px;
       box-sizing: border-box;
     }
@@ -615,11 +607,7 @@
     /* Light Theme Overrides */
     body.light-theme {
       background-color: #f1f5f9;
-      background-image: url("assets/images/bg/index_light.png");
       color: #0f172a;
-    }
-    body.light-theme .toolbar-bottom-glow {
-      background-color: rgba(241, 245, 249, 0.72) !important;
     }
     body.light-theme .bg-dark-card:not(.process-card) {
       background-color: #ffffff !important;

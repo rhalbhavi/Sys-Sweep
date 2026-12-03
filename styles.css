@@ -363,47 +363,6 @@
       padding-bottom: 0;
       padding-top: 0;
     }
-    .connect-daemon-button {
-      border: 1px solid rgba(255, 255, 255, 0.45);
-      border-radius: 9999px;
-      padding: 5px 12px;
-      background: rgba(59, 7, 100, 0.82);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      transition: background-color 150ms ease, color 150ms ease;
-    }
-    .connect-daemon-button:hover {
-      background: #6b21a8;
-    }
-    .connect-daemon-button.is-connected {
-      border-color: rgba(110, 231, 183, 0.65);
-      background: rgba(2, 44, 34, 0.85);
-      color: #a7f3d0;
-    }
-    .connect-daemon-button.is-connected:hover {
-      background: rgba(127, 29, 29, 0.85);
-      color: #fecaca;
-    }
-    .connection-notice {
-      margin-bottom: 1rem;
-      padding: 0.5rem 1rem;
-      border: 1px solid rgba(248, 113, 113, 0.55);
-      border-radius: 0.5rem;
-      background: rgba(69, 10, 10, 0.35);
-      color: #fecaca;
-      font-family: 'Ubuntu Mono', monospace;
-      font-size: 14px;
-    }
-    .connection-notice.is-connected {
-      border-color: rgba(217, 119, 6, 0.55);
-      background: rgba(69, 26, 3, 0.3);
-      color: #fde68a;
-    }
-    .process-empty-state {
-      grid-column: 1 / -1;
-    }
     .topbar-stat-pill {
       padding-left: 12px;
       padding-right: 12px;

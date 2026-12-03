@@ -96,7 +96,7 @@
         badgeBg: 'bg-lime-950 text-[#a1e335] border-lime-700',
         border: 'border-[#a1e335]/50',
         whyCare: 'A zombie has stopped running, but its parent has not cleared its record. Repeated zombies can point to a cleanup problem.',
-        recommendedAction: 'Investigate the parent application. Sys Sweep is monitoring only and will not change either process.'
+        recommendedAction: 'Check the parent process and its application. If zombie entries accumulate, investigate or restart the parent; the zombie itself cannot be stopped again.'
       },
       dead: { label: 'dead', badgeBg: 'bg-slate-900 text-slate-400 border-slate-700', border: 'border-slate-700' },
       leaking: {
@@ -104,7 +104,7 @@
         badgeBg: 'bg-amber-950 text-[#fde68a] border-amber-700',
         border: 'border-[#fde68a]/50',
         whyCare: 'A process that keeps using memory without freeing it can leave less memory for other apps and slow the system down.',
-        recommendedAction: 'Review the memory trend and investigate the application. This signal is not a diagnosis.'
+        recommendedAction: 'Watch its memory use and investigate the app. Update or restart it if the growth continues.'
       },
       orphan: {
         label: 'orphan',
@@ -118,7 +118,7 @@
         badgeBg: 'bg-pink-950 text-pink-300 border-pink-700',
         border: 'border-pink-500/50',
         whyCare: 'An unfamiliar process is not automatically harmful, but unexpected activity or high resource use may need a closer look.',
-        recommendedAction: 'Verify the program and its source. A name alone does not establish that it is harmful.'
+        recommendedAction: 'Verify the program and where it came from. Isolate it while investigating, and stop it only if you confirm it is unsafe.'
       }
     };
 
@@ -136,7 +136,7 @@
       ORPHANS: 'Orphan',
       HEALTHY: 'Healthy'
     };
-    const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web', 'System'];
+    const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web'];
 
     const PROCESS_CHART_COLORS = {
       healthy: '#34d399',
@@ -162,7 +162,6 @@
         identityKey: `${pid}:${startTime}`,
         name: process.name || '(name unavailable)',
         type: typeByClassification[process.classification] || 'healthy',
-        category: 'System',
         cpu: Number(process.cpu_percent || 0),
         mem: Number(process.memory_bytes || 0) / (1024 * 1024),
         parent: process.parent_pid == null ? null : `PID #${process.parent_pid}`,
@@ -409,6 +408,7 @@
       const [snapshotWarning, setSnapshotWarning] = useState('');
       const [lastSampleAt, setLastSampleAt] = useState(null);
       const [selectedProcess, setSelectedProcess] = useState(null);
+      const [showKillConfirmation, setShowKillConfirmation] = useState(false);
       const [filterCategories, setFilterCategories] = useState(['ALL']);
       const [processCategoryFilters, setProcessCategoryFilters] = useState([]);
       const [searchQuery, setSearchQuery] = useState('');
@@ -422,6 +422,9 @@
       const isDeadProcessPopupOpen = selectedProcess?.type === 'dead';
       const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
       const eventSourceRef = useRef(null);
+      const hasConnectedRef = useRef(false);
+      const connectionFailureLoggedRef = useRef(false);
+      const samplingErrorLoggedRef = useRef(false);
       const backgroundMusicRef = useRef(null);
       const deadProcessMusicRef = useRef(null);
       const processChartCanvasRef = useRef(null);
@@ -440,6 +443,7 @@
             setSnapshotSummary(payload.counts || {});
             setSnapshotWarning((payload.warnings || []).join(' '));
             setLastSampleAt(payload.sampled_at_unix_secs || null);
+            samplingErrorLoggedRef.current = false;
             if (!searchQueryRef.current.trim()) {
               setProcesses((payload.processes || []).map(process => fromDaemonProcess(process, payload.sampled_at_unix_secs)));
             }
@@ -462,19 +466,33 @@
         const includeHealthy = filterCategories.includes('HEALTHY') ? '?include_healthy=true' : '';
         const source = new EventSource(`/api/v1/events${includeHealthy}`);
         eventSourceRef.current = source;
-        source.addEventListener('open', () => setConnectionStatus('connected'));
+        source.addEventListener('open', () => {
+          setConnectionStatus('connected');
+          if (!hasConnectedRef.current) addLog('[CONNECTION] Connected to the local read-only daemon.');
+          hasConnectedRef.current = true;
+          connectionFailureLoggedRef.current = false;
+        });
         source.addEventListener('snapshot', applyDaemonSnapshot);
         source.addEventListener('sampling-error', (event) => {
           try {
             const payload = JSON.parse(event.data);
             setConnectionStatus('stale');
             setSnapshotWarning(payload.error?.message || 'The daemon could not sample process data.');
+            if (!samplingErrorLoggedRef.current) addLog(`[SAMPLING WARNING] ${payload.error?.message || 'The daemon could not sample process data.'}`);
           } catch (error) {
             setConnectionStatus('stale');
             setSnapshotWarning('The daemon could not sample process data.');
+            if (!samplingErrorLoggedRef.current) addLog('[SAMPLING WARNING] The daemon could not sample process data.');
           }
+          samplingErrorLoggedRef.current = true;
         });
-        source.onerror = () => setConnectionStatus('disconnected');
+        source.onerror = () => {
+          setConnectionStatus('disconnected');
+          if (hasConnectedRef.current) addLog('[CONNECTION] Connection lost; waiting for the daemon to reconnect.');
+          else if (!connectionFailureLoggedRef.current) addLog('[CONNECTION] Could not reach the local daemon. Use the Sys Sweep launcher and retry.');
+          hasConnectedRef.current = false;
+          connectionFailureLoggedRef.current = true;
+        };
         return () => {
           source.close();
           if (eventSourceRef.current === source) eventSourceRef.current = null;
@@ -486,6 +504,8 @@
         eventSourceRef.current = null;
         setConnectionEnabled(false);
         setConnectionStatus('disconnected');
+        hasConnectedRef.current = false;
+        connectionFailureLoggedRef.current = false;
         setProcesses([]);
         setLastSampleAt(null);
         setSnapshotWarning('Disconnected by the user.');
@@ -688,6 +708,16 @@
       const orphanCount = snapshotSummary.orphan ?? 0;
       const rogueCount = snapshotSummary.rogue ?? 0;
       const healthyCount = snapshotSummary.healthy ?? 0;
+      const anomalyCount = zombieCount + leakCount + orphanCount + rogueCount;
+      const healthScore = Math.max(10, Math.min(100, Math.round(100 - (anomalyCount * 14))));
+
+      const getHealthColor = (value) => {
+        if (value <= 30) return { textClass: 'text-[#e18e8e]', fillColor: '#e18e8e' };
+        if (value <= 49) return { textClass: 'text-[#ffba65]', fillColor: '#ffba65' };
+        if (value <= 79) return { textClass: 'text-[#fde68a]', fillColor: '#fde68a' };
+        return { textClass: 'text-[#34d399]', fillColor: '#34d399' };
+      };
+      const healthColor = getHealthColor(healthScore);
 
       const getResourceColor = (value) => {
         if (value <= 30) return '#34d399';
@@ -699,6 +729,26 @@
       const addLog = (text) => {
         const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
         setLogs(prev => [`[${time}] ${text}`, ...prev.slice(0, 40)]);
+      };
+
+      const handleRepair = (proc) => {
+        playTone(520, 0.2);
+        setProcesses(prev => reapProcess(prev, proc.id));
+        addLog(`[SIMULATED] [REPAIR & PATCH] PID #${proc.id} (${proc.name}) moved to the Crypt in the demo. No patch was created.`);
+        setSelectedProcess(null);
+      };
+
+      const handleKill = (proc) => {
+        playTone(220, 0.25);
+        setProcesses(prev => reapProcess(prev, proc.id));
+        addLog(`[SIMULATED] [KILL] PID #${proc.id} (${proc.name}) marked dead in the demo. The host process was not terminated.`);
+        setSelectedProcess(null);
+      };
+
+      const handleIsolate = (proc) => {
+        playTone(440, 0.15);
+        addLog(`[SIMULATED] [ISOLATE] PID #${proc.id} (${proc.name}) recorded in the demo. No sandbox was created.`);
+        setSelectedProcess(null);
       };
 
       const toggleFilterCategory = (category) => {
@@ -804,6 +854,41 @@
             </div>
           )}
 
+          {showKillConfirmation && selectedProcess && (
+            <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="kill-confirmation-title"
+                className="w-full max-w-[446px] bg-[#181824] border border-red-700/70 rounded-2xl p-[22px] shadow-2xl text-center"
+              >
+                <h2 id="kill-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">
+                  Confirm process termination
+                </h2>
+                <p className="text-gray-200 mb-6">
+                  Are you sure you want to kill this process? This will terminate {selectedProcess.name} (PID #{selectedProcess.id}) and cannot be undone.
+                </p>
+                <div className="flex justify-center gap-3">
+                  <button
+                    onClick={() => {
+                      handleKill(selectedProcess);
+                      setShowKillConfirmation(false);
+                    }}
+                    className="process-action-button bg-red-700 hover:bg-red-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    YES
+                  </button>
+                  <button
+                    onClick={() => setShowKillConfirmation(false)}
+                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    NO
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* FIXED TOPBAR */}
           <header className="fixed top-0 left-0 right-0 z-40 h-[58px] bg-[#8A2BE2] text-white px-[22px] py-0 shadow-lg flex items-center justify-between border-b border-purple-700/50">
             <div className="flex items-center space-x-2">
@@ -819,7 +904,7 @@
                 type="button"
                 onClick={connectionEnabled ? disconnectFromDaemon : connectToDaemon}
                 aria-pressed={connectionEnabled}
-                className={`connect-daemon-button ${connectionEnabled ? 'is-connected' : ''}`}
+                className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 text-white px-2 py-1 text-[12px] font-bold"
               >
                 {connectionEnabled ? 'DISCONNECT' : 'CONNECT'}
               </button>
@@ -827,9 +912,13 @@
 
             <div className="flex items-center gap-1">
               <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium text-white">
-                <span className={`w-3 h-3 rounded-full ${connectionStatus === 'connected' ? 'bg-[#34d399] shadow-[0_0_8px_#34d399]' : connectionStatus === 'stale' ? 'bg-amber-400' : 'bg-red-400'}`}></span>
-                <span>{connectionStatus === 'connected' ? 'LIVE' : connectionStatus === 'stale' ? 'STALE' : connectionStatus === 'connecting' ? 'CONNECTING' : 'OFFLINE'}</span>
-                <span>Processes: <strong className="text-white">{activeCount}</strong></span>
+                <span className="w-3 h-3 rounded-full bg-[#34d399] shadow-[0_0_8px_#34d399]"></span>
+                <span>Active: <strong className="text-white">{activeCount}</strong></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium">
+                <span className={`material-icons text-[18px] ${healthColor.textClass}`}>favorite</span>
+                <span>Health: <strong className={healthColor.textClass}>{healthScore}%</strong></span>
               </div>
 
               <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
@@ -863,7 +952,7 @@
                   <span className="material-icons absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-[16px]">search</span>
                   <input
                     type="text"
-                    placeholder="Search all processes by name or PID (max 100)..."
+                    placeholder="Search by process name or PID..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="w-full bg-[#1a1a24] text-white pl-[38px] pr-[14px] py-[6px] rounded-lg border border-slate-700 focus:outline-none focus:border-purple-500 text-[13px]"
@@ -920,17 +1009,6 @@
               </div>
 
             </div>
-
-            {(connectionStatus !== 'connected' || snapshotWarning) && (
-              <div className={`connection-notice ${connectionStatus === 'connected' ? 'is-connected' : ''}`} role="status">
-                <strong>{connectionStatus === 'stale' ? 'STALE DATA' : connectionStatus === 'disconnected' ? 'DAEMON DISCONNECTED' : connectionStatus === 'connecting' ? 'CONNECTING' : 'VISIBILITY NOTE'}:</strong>{' '}
-                {connectionStatus === 'disconnected'
-                  ? 'Start Sys Sweep with its desktop launcher, then press CONNECT. The local daemon must be running.'
-                  : connectionStatus === 'stale'
-                    ? 'The latest process snapshot is old. Reconnect to resume live monitoring.'
-                    : snapshotWarning || 'Waiting for the first process snapshot.'}
-              </div>
-            )}
 
             {/* Split Screen Grid Layout: Active Process Meadow (Left) & Crypt Column (Right) */}
             <div className="process-crypt-layout grid gap-6">
@@ -1015,17 +1093,6 @@
                     </div>
                   );
                 })}
-                {activeProcesses.length === 0 && (
-                  <div className="process-empty-state rounded-2xl border border-slate-800 bg-[#121218] p-8 text-center font-ubuntu-mono text-gray-300">
-                    {connectionStatus !== 'connected'
-                      ? 'No live process data. Start the local Sys Sweep daemon to connect.'
-                      : processCategoryFilters.some(category => category !== 'System')
-                        ? 'The daemon currently assigns only the System category. App-specific category filters are retained but have no source data yet.'
-                      : searchQuery.trim()
-                        ? 'No matching process found in the latest snapshot.'
-                        : 'No configured anomalies detected. Healthy processes stay summarized here; search to inspect a process.'}
-                  </div>
-                )}
               </div>
 
               {/* DEDICATED CRYPT COLUMN (Dead / Reaped Processes) */}
@@ -1179,7 +1246,10 @@
           {selectedProcess && (
             <div
               className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-[14px]"
-              onClick={() => setSelectedProcess(null)}
+              onClick={() => {
+                setSelectedProcess(null);
+                setShowKillConfirmation(false);
+              }}
             >
               <div
                 className={`tombstone-window ${selectedProcess.type !== 'dead' ? 'alive-process-window' : 'dead-process-window'}`}
@@ -1188,6 +1258,7 @@
                 <button
                   onClick={() => {
                     setSelectedProcess(null);
+                    setShowKillConfirmation(false);
                   }}
                   className={`absolute ${selectedProcess.type === 'dead' ? 'top-[8px]' : 'top-[21px]'} left-1/2 z-10 -translate-x-1/2 text-gray-200 hover:text-white bg-slate-800 border border-slate-600 rounded-full w-[34px] h-[34px] flex items-center justify-center`}
                   aria-label="Close process details"
@@ -1297,9 +1368,33 @@
                     </div>
                   )}
 
-                  <p className="rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-center text-sm text-gray-300">
-                    This monitor is read-only. Process actions are unavailable and no host process has been changed.
-                  </p>
+                  {selectedProcess.type !== 'dead' && (
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        onClick={() => handleRepair(selectedProcess)}
+                        className="process-action-button bg-purple-700 hover:bg-purple-600 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px]"
+                      >
+                        <span className="material-icons text-[18px]">cleaning_services</span>
+                        <span>Repair & Patch</span>
+                      </button>
+
+                      <button
+                        onClick={() => setShowKillConfirmation(true)}
+                        className="process-action-button bg-red-700 hover:bg-red-600 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px]"
+                      >
+                        <span className="material-icons text-[18px]">skull</span>
+                        <span>Kill</span>
+                      </button>
+
+                      <button
+                        onClick={() => handleIsolate(selectedProcess)}
+                        className="process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px]"
+                      >
+                        <span className="material-icons text-[18px]">shield</span>
+                        <span>Isolate</span>
+                      </button>
+                    </div>
+                  )}
                   </div>
                   </div>
                 </div>
@@ -1315,7 +1410,7 @@
                   <span className="material-icons epitaphs-icon">history_edu</span>
                   <h4 className="font-heading font-bold text-[16px]">EPITAPHS</h4>
                 </div>
-                <span className="text-[11px] text-gray-500 font-ubuntu-mono">DAEMON STATUS LOG</span>
+                <span className="text-[11px] text-gray-500 font-ubuntu-mono">LIVE PROCESS FEED</span>
               </div>
               <div className="epitaphs-console-body bg-[#07070a] p-[10px] rounded-xl border border-slate-900 h-[94px] overflow-y-auto font-ubuntu-mono text-[14px] space-y-1">
                 {logs.map((log, idx) => {

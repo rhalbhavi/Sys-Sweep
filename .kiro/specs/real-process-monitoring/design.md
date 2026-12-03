@@ -101,15 +101,16 @@ distinguishes live, stale, and disconnected data and displays the snapshot
 visibility warning. It consumes server-provided classifications and reasons,
 sorts by current CPU usage, and keys cards by PID plus start time. Healthy
 processes are summarized and hidden by default; the Healthy filter shows at most
-15, and searching reveals at most 100 matches. Real process actions are not
-offered in the read-only UI.
+15, and searching reveals at most 100 matches. Existing action controls remain
+demo-only: they update only the dashboard and must clearly log that no host
+process changed. No real process-control request reaches the daemon.
 
 ## Epitaphs activity log
 
-The Epitaphs console displays daemon status. No process actions are offered in
-the read-only dashboard. Future action support must log daemon-confirmed
-outcomes, including permission denial or failure; it must not log success when
-the request was only submitted. Repair guidance remains advisory.
+The Epitaphs console displays daemon status and timestamped demo action results.
+Future real action support must log daemon-confirmed outcomes, including
+permission denial or failure; it must not log success when the request was only
+submitted. Repair guidance remains advisory.
 
 ## Validation strategy
 

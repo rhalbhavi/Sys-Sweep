@@ -425,6 +425,7 @@
       const hasConnectedRef = useRef(false);
       const connectionFailureLoggedRef = useRef(false);
       const samplingErrorLoggedRef = useRef(false);
+      const staleLoggedRef = useRef(false);
       const backgroundMusicRef = useRef(null);
       const deadProcessMusicRef = useRef(null);
       const processChartCanvasRef = useRef(null);
@@ -444,6 +445,7 @@
             setSnapshotWarning((payload.warnings || []).join(' '));
             setLastSampleAt(payload.sampled_at_unix_secs || null);
             samplingErrorLoggedRef.current = false;
+            staleLoggedRef.current = false;
             if (!searchQueryRef.current.trim()) {
               setProcesses((payload.processes || []).map(process => fromDaemonProcess(process, payload.sampled_at_unix_secs)));
             }
@@ -541,10 +543,14 @@
 
       useEffect(() => {
         const timer = setInterval(() => {
-          if (lastSampleAt && Date.now() / 1000 - lastSampleAt > 4) setConnectionStatus('stale');
+          if (connectionEnabled && connectionStatus === 'connected' && lastSampleAt && Date.now() / 1000 - lastSampleAt > 4) {
+            setConnectionStatus('stale');
+            if (!staleLoggedRef.current) addLog('[STALE DATA] No fresh process snapshot has arrived for more than four seconds.');
+            staleLoggedRef.current = true;
+          }
         }, 1000);
         return () => clearInterval(timer);
-      }, [lastSampleAt]);
+      }, [lastSampleAt, connectionStatus, connectionEnabled]);
 
       useEffect(() => {
         document.body.classList.toggle('light-theme', !isDarkMode);

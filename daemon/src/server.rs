@@ -14,7 +14,7 @@ use std::time::Duration;
 use sysinfo::{Pid, Signal, System};
 
 const DEFAULT_PORT: u16 = 8765;
-const DEFAULT_HEALTHY_LIMIT: usize = 18;
+const DEFAULT_HEALTHY_LIMIT: usize = 24;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_REQUEST_BYTES: usize = 8192;
 

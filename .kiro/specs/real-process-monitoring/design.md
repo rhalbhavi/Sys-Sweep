@@ -61,6 +61,7 @@ Initial catalog entries:
 | `gnome-shell` | `gnome-shell (desktop shell)` | GNOME desktop shell; provides the desktop interface and manages window switching, workspaces, notifications, and compositing. |
 | `gjs` | `gjs (GNOME JavaScript runtime)` | JavaScript runtime with bindings to GNOME libraries; can run GNOME applications, Shell extensions, and other JavaScript programs. The exact task depends on its script. See [GJS](https://gjs.guide/about/). |
 | `agy` | `agy (Antigravity CLI)` | Google Antigravity's terminal client for coding-agent sessions; the process name alone does not identify its current task. See [Antigravity CLI](https://antigravity.google/docs/getting-started/). |
+| `gst-launch-1.0` with `pipewiresrc`, `x264enc`, and `mp4mux` arguments | `gst-launch-1.0 (GStreamer pipeline)` | Captures desktop video from a PipeWire screen source and encodes it as H.264 in an MP4 recording. Other `gst-launch-1.0` commands are described as general GStreamer multimedia pipelines. |
 | `Xwayland` / `xwayland` | `Xwayland (X server)` | Xwayland handles windows, drawing, and input for X11 applications. X11 applications are programs built for the X Window System; Xwayland translates their requests so they can run within a Wayland desktop session. |
 | Kiro `--type=renderer` | `kiro (window)` | Kiro window renderer displays the IDE workbench and editor interface. |
 | Kiro `--type=gpu-process` | `kiro (background service)` | Kiro graphics process handles hardware-accelerated drawing for the IDE. |

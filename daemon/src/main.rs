@@ -178,6 +178,16 @@ fn describe_process_role(executable_name: &str, process_name: &str, args: &[Stri
         .to_ascii_lowercase();
     let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
 
+    if normalized_name == "gst-launch-1.0" {
+        if args.iter().any(|arg| arg == "pipewiresrc")
+            && args.iter().any(|arg| arg == "x264enc")
+            && args.iter().any(|arg| arg == "mp4mux")
+        {
+            return "This GStreamer pipeline captures desktop video from a PipeWire screen source and encodes it as H.264 in an MP4 recording.".to_owned();
+        }
+        return "GStreamer pipeline launcher that runs multimedia tasks such as audio or video capture, playback, and conversion.".to_owned();
+    }
+
     let normalized_process_name = process_name
         .rsplit(['/', '\\'])
         .next()
@@ -374,6 +384,9 @@ fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -
             .is_some_and(|part| part.eq_ignore_ascii_case("agy"))
     });
 
+    if normalized_name == "gst-launch-1.0" || normalized_os_name == "gst-launch-1.0" {
+        return "gst-launch-1.0 (GStreamer pipeline)".to_owned();
+    }
     if normalized_name == "gjs" || normalized_os_name == "gjs" {
         return "gjs (GNOME JavaScript runtime)".to_owned();
     }

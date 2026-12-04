@@ -1,5 +1,6 @@
 # Dependencies & build artifacts
 node_modules/
+.venv/
 dist/
 build/
 .env

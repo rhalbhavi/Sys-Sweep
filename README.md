@@ -12,9 +12,11 @@
 
 ## Overview
 
-Sys Sweep is a Linux and Windows desktop process monitor with a browser-based dashboard. A local Rust daemon samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs. macOS support is planned for future work and is not implemented yet.
+Traditional system and process monitoring tools such as Windows Task Manager, Resource Monitor, Linux top and htop, and macOS Activity Monitor offer valuable detail, but their process names, counters, and technical tables can be **hard for beginners to interpret**. Sys Sweep bridges this accessibility gap with **plain-language process descriptions, health categories, visualizations, and guided explanations**, helping nontechnical users understand what is running and what may need attention without requiring them to know operating-system internals.
 
-The dashboard is served locally at `http://127.0.0.1:8765/`. The monitor API is bound to loopback and rejects non-local requests. Sys Sweep is an experimental project: process termination can affect running applications. Network isolation is currently Linux-only and depends on systemd and cgroup BPF capabilities.
+Sys Sweep is a **Linux and Windows desktop process monitor with a browser-based dashboard**. A **local Rust daemon** samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs. *macOS support is planned for future work and is not implemented yet.*
+
+Monitoring stays on the user's computer. During source runs and in the current Snap prototype, the daemon serves the browser dashboard and API at `http://127.0.0.1:8765/`, bound to loopback so they are not exposed as a public website. A production Snap will still use a local endpoint for this browser-based dashboard, but should start the daemon and open the dashboard for the user rather than requiring them to launch it manually. Process termination can affect running applications. Network isolation is currently Linux-only and depends on systemd and cgroup BPF capabilities.
 
 ----
 
@@ -22,12 +24,9 @@ The dashboard is served locally at `http://127.0.0.1:8765/`. The monitor API is 
 
 ### Feature 1 — Live process monitoring and health classification
 
-The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data.
+The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data. It keeps anomaly cards prominent and shows up to 24 healthy process cards, ranked by resource use.
 
 Recognized process metadata gives context for common desktop, development, database, container, network, and system processes. Processes with incomplete metadata are identified as such rather than being presented as known threats.
-
-Orphan process pop-up screenshot
-<img width="813" height="767" alt="image" src="https://github.com/user-attachments/assets/aa337083-5b37-4e27-9e65-77795cc437fa" />
 
 ### Feature 2 — Charts, filters, and process actions
 
@@ -40,6 +39,22 @@ Use the CPU and memory charts, chart mode selector, process search, and category
 - **Demo mode** uses simulated processes and outcomes so the interface can be explored without targeting real process identities.
 
 The daemon currently supports monitoring on Linux and Windows and reports when an action is unsupported or the host denies it. macOS support is future work. Review every confirmation dialog before acting on a real process.
+
+### Feature 3 — Plain-language process context
+
+Process cards and detail windows show recognized process roles, live CPU and memory use, process age, and parent information when available. Detail windows also explain why a process may matter and suggest a next step. System and security processes are protected from the Kill action in the interface.
+
+<img width="500" height=auto alt="image" src="https://github.com/user-attachments/assets/aa337083-5b37-4e27-9e65-77795cc437fa" />
+
+### Feature 4 — Epitaphs activity feed and Crypt history
+
+The Epitaphs console records monitoring observations and process-action outcomes. The Crypt keeps recently terminated processes available for review, including their process details and recorded cause of death.
+
+
+
+### Feature 5 — Interactive demo and dashboard preferences
+
+Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan processes. It lets people explore process cards, charts, and confirmation dialogs without creating or changing host processes. The dashboard also includes light and dark themes and audio controls.
 
 ----
 
@@ -144,17 +159,7 @@ Verifying against my own system's process table (by running htop):
 
 ----
 
-## Project Story
-
-### Inspiration
-
-System monitors show process names and resource numbers, but that information can be hard to interpret. I wanted to make background activity easier to understand and help distinguish ordinary processes from processes that may need attention.
-
-### What it does
-
-Sys Sweep is a Linux and Windows process-monitoring dashboard. Its Rust daemon samples local process and system data, while the dashboard organizes processes by health and category and displays resource use in cards and charts. It includes search, filters, process details, and a simulated demo mode.
-
-For real processes, the app offers confirmed actions such as termination and an experimental Linux network-isolation flow. Demo mode simulates those interactions without creating or changing host processes.
+## Project Challenges and Reflections
 
 ### How I built it
 
@@ -164,13 +169,7 @@ I built the monitoring daemon in Rust using `sysinfo`, with a local HTTP API tha
 
 A key challenge was connecting a browser interface to live operating-system process data while keeping the API local. Process actions also depend on operating-system permissions and host capabilities. Linux network isolation in particular relies on systemd and cgroup BPF support, so it needs to be tested on each supported packaging environment.
 
-### What I learned
-
-This was my first time using Kiro. I learned how to use specs and project guidance during development, and gained experience with Rust process monitoring on Linux and Windows, process metadata, browser-based dashboards, and the effect of operating-system permissions and Snap confinement on system tools. macOS support is planned for future additions.
-
-----
-
-## What I Learnt
+### What I Learnt
 
 This was my first time using Kiro. I learned to use project steering, specs, and agents to organize requirements and implementation work. I also learned more about Linux and Windows process metadata, Rust system monitoring, local web interfaces, and how operating-system permissions and confinement affect process management.
 

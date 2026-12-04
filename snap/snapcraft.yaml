@@ -1,13 +1,17 @@
 name: sys-sweep
 version: '0.1.0'
 title: Sys Sweep Process Monitor
-summary: Strict-confinement process-monitoring prototype
+summary: Linux process monitor with a live, visual dashboard
 license: MIT
 icon: snap/gui/sys-sweep.png
 description: |
-  Development prototype for validating Sys Sweep process visibility and local
-  dashboard serving under strict Snap confinement. This is not a release
-  package: system-observe and process-control require manual connections here.
+  Sys Sweep monitors local Linux processes and presents resource use and
+  health categories in an accessible dashboard. Search and filter process
+  cards, explore charts, inspect process details, and confirm termination
+  actions. Connect system-observe for system-wide process details and
+  process-control to enable termination; these plugs are not auto-connected.
+  Real-process network isolation is unavailable in this strictly confined
+  Snap. Demo isolation is simulated and does not change host processes.
 base: core24
 grade: devel
 confinement: strict

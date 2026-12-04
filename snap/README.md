@@ -1,16 +1,13 @@
-# Strict Snap prototype
+# Sys Sweep Snap package
 
-This package checks whether the Rust daemon can run under strict confinement,
-read process data through `system-observe`, and serve the bundled dashboard
-files. It includes a desktop launcher that starts the daemon, opens the local
-dashboard in the default browser, and keeps the daemon attached to the
-application lifecycle. It remains a development prototype, not a Store-ready
-release.
+The `sys-sweep` Snap is published with strict confinement and `grade: devel`.
+Its desktop launcher starts the daemon, opens the local dashboard in the
+default browser, and keeps the daemon attached to the application lifecycle.
+This guide covers local installation, testing, and current limitations.
 
 ## Build and install locally
 
-Build from the repository root with Snapcraft 8 or newer (the Rust plugin uses
-`core24`):
+Build from the repository root with Snapcraft 8 or newer (`core24`):
 
 ```sh
 snapcraft pack
@@ -27,7 +24,7 @@ sudo snap connect sys-sweep:process-control
 ```
 
 `network-bind` auto-connects. Launch the application from the desktop menu or
-run the prototype from a terminal with:
+run the app from a terminal with:
 
 ```sh
 snap run sys-sweep.sys-sweep
@@ -41,9 +38,9 @@ foreground command with Ctrl+C and uninstall the local Snap when finished.
 - The package deliberately has no auto-starting system service. This keeps the
   development build from sampling continuously at boot while the app lifecycle is
   still being designed.
-- `system-observe` and `process-control` are manually connected for local
-  testing. They are sensitive interfaces that are not generally auto-connected;
-  request Store review and explain why each is necessary before release.
+- `system-observe` and `process-control` are manually connected by users;
+  neither auto-connects by default. Request Store review if you want to ask for
+  automatic connection, and explain why each permission is needed.
 - React, Babel, Chart.js, and the fonts are bundled under `assets/vendor/`, so
   the dashboard itself does not need a CDN connection. Third-party license
   notices are included in `assets/vendor/THIRD_PARTY_NOTICES.md`.
@@ -57,7 +54,7 @@ foreground command with Ctrl+C and uninstall the local Snap when finished.
 - The workflow at `.github/workflows/build-snap.yml` creates a downloadable
   build artifact on pushes and pull requests to `main`; it does not publish a
   Snap or update installed copies.
-- `sys-sweep` is registered to the project owner's Snapcraft account. The
-  package remains at `grade: devel` until confinement behavior, interface
-  access, and release metadata have been reviewed. Prepare publisher details,
-  screenshots, and listing text before a stable release.
+- The package remains at `grade: devel`, which limits releases to the edge
+  channel. Move to `grade: stable` only after testing the installed Snap under
+  confinement and deciding it is ready for candidate/stable channels. Prepare
+  publisher details, screenshots, and Store listing text before that release.

@@ -866,13 +866,15 @@
     }
 
     function App() {
-      const shouldAutoConnect = new URLSearchParams(window.location.search).get('connect') === '1';
+      const pageParams = new URLSearchParams(window.location.search);
+      const isHostedDemoPreview = pageParams.get('demo') === '1';
+      const shouldAutoConnect = !isHostedDemoPreview && pageParams.get('connect') === '1';
       const [viewportMeetsMinimumSize, setViewportMeetsMinimumSize] = useState(viewportMeetsMinimum);
-      const [showStartupSplash, setShowStartupSplash] = useState(!shouldAutoConnect);
+      const [showStartupSplash, setShowStartupSplash] = useState(!shouldAutoConnect && !isHostedDemoPreview);
       const [startupCountdown, setStartupCountdown] = useState(5);
 
       const [processes, setProcesses] = useState(INITIAL_PROCESSES);
-      const [demoMode, setDemoMode] = useState(false);
+      const [demoMode, setDemoMode] = useState(isHostedDemoPreview);
       const [demoProcesses, setDemoProcesses] = useState(DEMO_PROCESS_RECORDS);
       const [demoMetricTick, setDemoMetricTick] = useState(0);
       const [leavingProcesses, setLeavingProcesses] = useState([]);
@@ -933,7 +935,9 @@
       const epitaphsMinimumHeightRef = useRef(null);
       const epitaphsResizePointerRef = useRef(null);
       const [logs, setLogs] = useState([
-        '[SYSTEM READY] Read-only monitor ready. Press CONNECT to stream live process data.'
+        isHostedDemoPreview
+          ? '[DEMO] Online preview loaded. All process cards and actions are simulated; no daemon is connected.'
+          : '[SYSTEM READY] Read-only monitor ready. Press CONNECT to stream live process data.'
       ]);
       searchQueryRef.current = searchQuery;
 
@@ -1477,6 +1481,7 @@
       const healthyCount = snapshotSummary.healthy ?? 0;
       const healthScore = activeCount > 0 ? Math.round((healthyCount / activeCount) * 100) : null;
       const isMonitoring = connectionEnabled && ['connected', 'stale'].includes(connectionStatus);
+      const showDashboardContent = isMonitoring || (isHostedDemoPreview && demoMode);
       const selectedIsolationSupported = selectedProcess?.isDemo || isolationSupported;
 
       const getHealthColor = (value) => {
@@ -1502,6 +1507,20 @@
       };
 
       const handleDemoModeToggle = () => {
+        if (isHostedDemoPreview) {
+          setDemoMetricTick(0);
+          setDemoProcesses(DEMO_PROCESS_RECORDS);
+          setSelectedProcess(null);
+          setShowKillConfirmation(false);
+          setKillAllConfirmationProcesses(null);
+          setShowRepairConfirmation(false);
+          setShowIsolationConfirmation(false);
+          setShowDemoAuthorization(false);
+          setDemoAuthorizationValue('');
+          addLog('[DEMO] Online preview reset. Simulated examples restored; no host processes were changed.');
+          setDemoMode(true);
+          return;
+        }
         if (demoMode) {
           if (selectedProcess?.isDemo) setSelectedProcess(null);
           setShowKillConfirmation(false);
@@ -2156,20 +2175,26 @@
                 className="topbar-logo-image"
               />
               <span className="text-[20px] font-heading font-bold title-glow tracking-wide">Sys Sweep</span>
-              <button
-                type="button"
-                onClick={() => {
-                  playTapSound(DIGITAL_TAP_SOUND_SRC);
-                  if (connectionEnabled) disconnectFromDaemon();
-                  else connectToDaemon();
-                }}
-                disabled={!connectionEnabled && connectionStatus === 'connecting'}
-                aria-pressed={connectionEnabled}
-                className={`ml-px topbar-control topbar-stat-pill connect-toggle ${connectionEnabled ? 'is-connected' : 'is-disconnected'} bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 text-white px-2 py-1 text-[12px] font-bold`}
-              >
-                <span className="material-icons connect-power-icon" aria-hidden="true">power_settings_new</span>
-                {connectionEnabled ? 'DISCONNECT' : connectionStatus === 'connecting' ? 'CONNECTING…' : 'CONNECT'}
-              </button>
+              {isHostedDemoPreview ? (
+                <span className="ml-px topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-sky-400/40 text-sky-200 px-2 py-1 text-[11px] font-bold">
+                  SIMULATED PREVIEW · NO DAEMON
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(DIGITAL_TAP_SOUND_SRC);
+                    if (connectionEnabled) disconnectFromDaemon();
+                    else connectToDaemon();
+                  }}
+                  disabled={!connectionEnabled && connectionStatus === 'connecting'}
+                  aria-pressed={connectionEnabled}
+                  className={`ml-px topbar-control topbar-stat-pill connect-toggle ${connectionEnabled ? 'is-connected' : 'is-disconnected'} bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 text-white px-2 py-1 text-[12px] font-bold`}
+                >
+                  <span className="material-icons connect-power-icon" aria-hidden="true">power_settings_new</span>
+                  {connectionEnabled ? 'DISCONNECT' : connectionStatus === 'connecting' ? 'CONNECTING…' : 'CONNECT'}
+                </button>
+              )}
             </div>
 
             {isMonitoring && <div className="flex items-center gap-1">
@@ -2277,7 +2302,7 @@
               <button
                 type="button"
                 onClick={handleDemoModeToggle}
-                disabled={!isMonitoring}
+                disabled={!isMonitoring && !isHostedDemoPreview}
                 aria-pressed={demoMode}
                 aria-label={demoMode ? 'Reset demo mode' : 'Start demo mode'}
                 className={`demo-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold ${demoMode ? 'is-active' : ''}`}
@@ -2289,8 +2314,8 @@
             </div>
 
             {/* Split Screen Grid Layout: Active Process Meadow (Left) & Crypt Column (Right) */}
-            <div className={`process-crypt-layout grid gap-6 ${isMonitoring ? '' : 'is-disconnected'}`}>
-              {isMonitoring ? <>
+            <div className={`process-crypt-layout grid gap-6 ${showDashboardContent ? '' : 'is-disconnected'}`}>
+              {showDashboardContent ? <>
               {/* ACTIVE / ANOMALY PROCESS MEADOW (Sorted Highest to Lowest CPU) */}
               <div
                 onScroll={handleProcessScroll}
@@ -2298,7 +2323,9 @@
               >
                 <p className="process-description active-process-note text-gray-200 text-[14px] leading-relaxed">
                   Showing max. 24 healthy process cards with highest resource usage.
-                  {demoMode && <span className="demo-mode-note"> Demo mode shows simulated cards only; topbar counts remain separate from demo data. No host process is created or changed.</span>}
+                  {demoMode && <span className="demo-mode-note">{isHostedDemoPreview
+                    ? ' Online preview: cards and actions are simulated. No daemon or host process is accessed.'
+                    : ' Demo mode shows simulated cards only; topbar counts remain separate from demo data. No host process is created or changed.'}</span>}
                 </p>
                 {processCardsToRender.map(({ process: proc, isLeaving }) => {
                   const meta = TYPE_META[proc.type] || TYPE_META.healthy;

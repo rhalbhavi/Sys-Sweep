@@ -114,7 +114,7 @@ React, Babel, Chart.js, and the dashboard fonts are bundled locally under `asset
 
 ```text
 Sys Sweep/
-├── .github/workflows/build-snap.yml # GitHub Actions Snap build workflow
+├── .github/workflows/      # GitHub Actions Snap and Pages deployment workflows
 ├── .kiro/                  # Kiro agents, hooks, specs, and project steering
 ├── assets/
 │   ├── audio/              # Interface sounds and background music
@@ -166,10 +166,14 @@ The app is designed for local use and does not provide a remote monitoring serve
 - **Package:** Sys Sweep is published on the Snap Store as `sys-sweep` with `grade: devel` for development releases. It will move to `grade: stable` after the remaining changes, confinement checks, and Store review are complete.
 - **Launcher:** starts the daemon and opens the local dashboard in the default browser. Dashboard dependencies are bundled with the package.
 - **GitHub Actions:** builds a Snap artifact for pushes and pull requests targeting `main`; it does not publish the package or update installed copies.
-- **Process access:** monitoring and termination interfaces require manual connection during local testing and Store review before release.
+- **Process access:** `system-observe` and `process-control` are not auto-connected by default. Users can connect them manually; Store review is needed if requesting automatic connection.
 - **Network isolation:** real-process isolation is unavailable in this strict Snap build because it cannot control the host systemd manager.
 - **Before stable release:** validate monitoring and termination under confinement, complete Store review for required interfaces, and prepare publisher and listing details.
 - **Licensing:** project source uses the MIT License. Bundled third-party components retain their own licenses, listed in `assets/vendor/THIRD_PARTY_NOTICES.md`.
+
+### Online demo
+
+The GitHub Pages workflow publishes a static preview containing only the dashboard and its assets; it does not package the Rust daemon or connect to a visitor's computer. Once Pages is enabled with **Settings → Pages → Source: GitHub Actions** and the workflow completes, the simulated preview will be available at [rhalbhavi.github.io/Sys-Sweep/?demo=1](https://rhalbhavi.github.io/Sys-Sweep/?demo=1). The `demo=1` mode starts with simulated cards, hides the daemon connection control, and keeps all demo actions local to the page.
 
 ----
 

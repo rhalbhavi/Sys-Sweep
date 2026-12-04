@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+dashboard_url="http://127.0.0.1:8765/"
+log_file="${SNAP_USER_DATA:-${XDG_STATE_HOME:-$HOME/.local/state}/sys-sweep}/sys-sweep.log"
+mkdir -p "$(dirname "$log_file")"
+
+"$SNAP/bin/sys-sweep-daemon" >>"$log_file" 2>&1 &
+daemon_pid=$!
+
+cleanup() {
+  trap - EXIT HUP INT TERM
+  if kill -0 "$daemon_pid" 2>/dev/null; then
+    kill "$daemon_pid" 2>/dev/null || true
+  fi
+  wait "$daemon_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 0' HUP INT TERM
+
+ready=0
+for _ in $(seq 1 50); do
+  if ! kill -0 "$daemon_pid" 2>/dev/null; then
+    break
+  fi
+  if curl --silent --fail "$dashboard_url" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.2
+done
+
+if [ "$ready" -ne 1 ]; then
+  echo "Sys Sweep could not start. See $log_file for details." >&2
+  cat "$log_file" >&2 || true
+  exit 1
+fi
+
+if ! xdg-open "$dashboard_url"; then
+  echo "Sys Sweep is running at $dashboard_url, but the default browser could not be opened." >&2
+fi
+
+# Keep the Snap app and its daemon alive together. Confirmed termination of
+# the daemon through the dashboard ends this wait and stops the launcher.
+wait "$daemon_pid"

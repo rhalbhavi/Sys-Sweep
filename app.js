@@ -880,6 +880,7 @@
       const [connectionStatus, setConnectionStatus] = useState('disconnected');
       const [connectionEnabled, setConnectionEnabled] = useState(shouldAutoConnect);
       const [hostOs, setHostOs] = useState(null);
+      const [isolationSupported, setIsolationSupported] = useState(false);
       const [snapshotSummary, setSnapshotSummary] = useState({ total_visible: 0, kernel_tasks: 0, healthy: 0, zombie: 0, orphan: 0, suspected_leak: 0, rogue: 0 });
       const [snapshotWarning, setSnapshotWarning] = useState('');
       const [selectedProcess, setSelectedProcess] = useState(null);
@@ -1031,6 +1032,7 @@
       const clearLiveProcessData = () => {
         setProcesses([]);
         setHostOs(null);
+        setIsolationSupported(false);
         setSnapshotSummary({ total_visible: 0, kernel_tasks: 0, healthy: 0, zombie: 0, orphan: 0, suspected_leak: 0, rogue: 0 });
         setHasReceivedSnapshot(false);
         setShowInitialChartReveal(false);
@@ -1046,6 +1048,7 @@
             const payload = JSON.parse(event.data);
             setConnectionStatus('connected');
             setHostOs(payload.host_os || null);
+            setIsolationSupported(Boolean(payload.isolation_supported));
             setHasReceivedSnapshot(true);
             if (!initialChartRevealPlayedRef.current) {
               initialChartRevealPlayedRef.current = true;
@@ -1216,6 +1219,7 @@
             const payload = await response.json();
             setSnapshotSummary(payload.counts || {});
             setHostOs(payload.host_os || null);
+            setIsolationSupported(Boolean(payload.isolation_supported));
             setHasReceivedSnapshot(true);
             if (!initialChartRevealPlayedRef.current) {
               initialChartRevealPlayedRef.current = true;
@@ -1473,7 +1477,7 @@
       const healthyCount = snapshotSummary.healthy ?? 0;
       const healthScore = activeCount > 0 ? Math.round((healthyCount / activeCount) * 100) : null;
       const isMonitoring = connectionEnabled && ['connected', 'stale'].includes(connectionStatus);
-      const selectedIsolationSupported = selectedProcess?.isDemo || hostOs === 'linux';
+      const selectedIsolationSupported = selectedProcess?.isDemo || isolationSupported;
 
       const getHealthColor = (value) => {
         if (value <= 30) return { textClass: 'text-[#e18e8e]', fillColor: '#e18e8e' };
@@ -2162,7 +2166,7 @@
 
               <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium">
                 <span className={`material-icons text-[18px] ${healthColor.textClass}`}>favorite</span>
-                <span>Health: <strong className={healthColor.textClass}>{healthScore === null ? '—' : `${healthScore}%`}</strong><span className="ml-1">({activeCount} processes)</span></span>
+                <span>Health: <strong className={healthColor.textClass}>{healthScore === null ? '—' : `${healthScore}%`}</strong>{' '}<span>({activeCount} processes)</span></span>
               </div>
 
               <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
@@ -2835,7 +2839,9 @@
                         disabled={!selectedIsolationSupported}
                         title={selectedIsolationSupported
                           ? (selectedProcess.isDemo ? undefined : 'Linux systemd network filtering; requires administrator authorization and cgroup BPF support.')
-                          : 'Real process network isolation is currently supported only on Linux.'}
+                          : hostOs === 'linux'
+                            ? 'Real process isolation is disabled in the strictly confined Snap build.'
+                            : 'Real process network isolation is currently supported only on Linux.'}
                         className={`process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px] ${selectedIsolationSupported ? '' : 'opacity-50 cursor-not-allowed'}`}
                       >
                           <span className="material-icons text-[18px]">{selectedProcess.isIsolated ? 'wifi' : 'wifi_off'}</span>
@@ -2846,6 +2852,11 @@
                   {selectedProcess.type !== 'dead' && selectedProcessHasProtectedActions && (
                     <p className="protected-process-action-note">
                       Kill is disabled for Security and System processes to protect system, desktop, networking, and security services. New isolation and Repair &amp; Patch are unavailable for these categories. If a network block is already active, use Release Network Block to restore access.
+                    </p>
+                  )}
+                  {!selectedProcess.isDemo && selectedProcess.type !== 'dead' && hostOs === 'linux' && !isolationSupported && !selectedProcessHasProtectedActions && (
+                    <p className="isolation-unavailable-note">
+                      Isolate is disabled for real processes in this strict Snap build because it cannot control the host systemd manager. Demo isolation remains simulated.
                     </p>
                   )}
                   {selectedProcess.isDemo && selectedProcess.type !== 'dead' && (

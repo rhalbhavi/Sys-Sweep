@@ -1,6 +1,9 @@
-name: sys-sweep-prototype
+name: sys-sweep
 version: '0.1.0'
+title: Sys Sweep Process Monitor
 summary: Strict-confinement process-monitoring prototype
+license: MIT
+icon: snap/gui/sys-sweep.png
 description: |
   Development prototype for validating Sys Sweep process visibility and local
   dashboard serving under strict Snap confinement. This is not a release
@@ -11,24 +14,37 @@ confinement: strict
 
 parts:
   daemon:
-    plugin: rust
+    plugin: nil
     source: .
-    rust-path: daemon
+    build-packages:
+      - cargo
+      - rustc
+    override-build: |
+      cd "$CRAFT_PART_SRC"
+      cargo build --locked --release --manifest-path daemon/Cargo.toml --target-dir "$CRAFT_PART_BUILD/target"
+      install -d "$CRAFT_PART_INSTALL/bin"
+      install -m 0755 "$CRAFT_PART_BUILD/target/release/sys-sweep-daemon" "$CRAFT_PART_INSTALL/bin/sys-sweep-daemon"
 
   dashboard:
     plugin: nil
     source: .
+    stage-packages:
+      - coreutils
+      - curl
+      - xdg-utils
     override-build: |
-      install -d "$CRAFT_PART_INSTALL/share/sys-sweep"
+      install -d "$CRAFT_PART_INSTALL/share/sys-sweep" "$CRAFT_PART_INSTALL/bin"
       install -m 0644 index.html "$CRAFT_PART_INSTALL/share/sys-sweep/index.html"
       install -m 0644 app.js "$CRAFT_PART_INSTALL/share/sys-sweep/app.js"
       install -m 0644 styles.css "$CRAFT_PART_INSTALL/share/sys-sweep/styles.css"
       cp -a assets "$CRAFT_PART_INSTALL/share/sys-sweep/assets"
+      install -m 0755 snap/sys-sweep-launcher "$CRAFT_PART_INSTALL/bin/sys-sweep-launcher"
 
 apps:
   sys-sweep:
-    command: bin/sys-sweep-daemon
+    command: bin/sys-sweep-launcher
     plugs:
+      - desktop
       - network-bind
       - system-observe
       - process-control

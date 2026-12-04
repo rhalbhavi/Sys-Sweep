@@ -10,6 +10,8 @@
 
 > Kiro helped shape the project through its specs, steering files, and development agents. At runtime, process classification and anomaly tracking are handled locally by the Rust daemon; the app does not need a Kiro service or API.
 
+----
+
 ## Overview
 
 Traditional system and process monitoring tools such as Windows Task Manager, Resource Monitor, Linux top and htop, and macOS Activity Monitor offer valuable detail, but their process names, counters, and technical tables can be **hard for beginners to interpret**. Sys Sweep bridges this accessibility gap with **plain-language process descriptions, health categories, visualizations, and guided explanations**, helping nontechnical users understand what is running and what may need attention without requiring them to know operating-system internals.
@@ -79,7 +81,7 @@ Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan process
 | Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-333333) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts |
 | Packaging prototype | ![Snapcraft](https://img.shields.io/badge/Snapcraft-prototype-82BEA0?logo=snapcraft&logoColor=white) | Strict-confinement packaging experiment under `snap/` |
 
-The current browser page loads React, Babel, Chart.js, and fonts from CDN URLs. It therefore needs network access for those dependencies. Bundle them locally before presenting the app as an offline-ready release.
+React, Babel, Chart.js, and the dashboard fonts are bundled locally under `assets/vendor/`, so the dashboard does not need a CDN connection to render. Third-party license notices are included in `assets/vendor/THIRD_PARTY_NOTICES.md`.
 
 ----
 
@@ -116,6 +118,30 @@ The `.kiro/` folder is part of the hackathon project source and documents the Ki
 
 ## Working
 
+### Local architecture
+
+1. The Rust daemon samples process data on a background thread using the shared cross-platform `sysinfo` collector.
+2. The daemon binds its HTTP server to `127.0.0.1:8765` and serves the dashboard, snapshot API, and live event stream.
+3. The browser renders cards, counts, filters, and charts from the local snapshots. Demo mode is generated in the dashboard and does not create host processes.
+4. Confirmed process actions are sent to the local daemon, which checks the selected PID and start time against the latest snapshot before acting. Platform-specific modules handle Linux signals and Windows process termination.
+
+The app is designed for local use and does not provide a remote monitoring server. Process control and Linux network isolation may require administrator authorization, and their success depends on host policy and capabilities.
+
+### Snap Store work
+
+The `sys-sweep` Snap is configured for strict confinement and is registered to the project owner's Snapcraft account. It is still a development build and needs release validation before stable publication.
+
+- The desktop launcher starts the daemon and opens the local dashboard in the default browser. Dashboard dependencies are bundled with the package.
+- GitHub Actions builds a Snap artifact for pushes and pull requests targeting `main`; it does not publish the package or update installed copies.
+- Process monitoring and termination interfaces require manual connection during local testing and Store review before release.
+- Real-process network isolation is unavailable in this strict Snap build because it cannot control the host systemd manager.
+- Before stable publication, validate monitoring and termination under confinement, complete Store review for required interfaces, and prepare publisher and listing details.
+- The project source uses the MIT License. Bundled third-party components retain their own licenses, listed in `assets/vendor/THIRD_PARTY_NOTICES.md`.
+
+----
+
+## Running the Project
+
 ### Run from source
 
 Requirements: Linux or Windows, Rust and Cargo, and a modern browser.
@@ -136,22 +162,9 @@ cargo run --manifest-path .\daemon\Cargo.toml
 
 Then open `http://127.0.0.1:8765/`. Windows process monitoring and confirmed termination are implemented; network isolation remains Linux-only.
 
-### Local architecture
-
-1. The Rust daemon samples process data on a background thread using the shared cross-platform `sysinfo` collector.
-2. The daemon binds its HTTP server to `127.0.0.1:8765` and serves the dashboard, snapshot API, and live event stream.
-3. The browser renders cards, counts, filters, and charts from the local snapshots. Demo mode is generated in the dashboard and does not create host processes.
-4. Confirmed process actions are sent to the local daemon, which checks the selected PID and start time against the latest snapshot before acting. Platform-specific modules handle Linux signals and Windows process termination.
-
-The app is designed for local use and does not provide a remote monitoring server. Process control and Linux network isolation may require administrator authorization, and their success depends on host policy and capabilities.
-
-### Snap Store work
-
-The `snap/` directory is a strict-confinement prototype, not a finished Store release. It currently runs as a foreground daemon command, uses CDN-loaded frontend dependencies, and requires manual connection of process interfaces in local testing. Before release, finish a graphical launcher and lifecycle, bundle browser dependencies, validate the actions under confinement, and request Store review for any required interface auto-connections. Network isolation must be verified separately under Snap confinement.
-
 ### Starting Connection to the Daemon
 
-By default, the daemon is disconnected. Click the 'CONNECT' button in the topbar to start monitoring your system.
+On the dashboard, the daemon is disconnected by default. Click the 'CONNECT' button in the topbar to start monitoring your system.
 
 <div align="center">
   <img width="800" height=auto alt="image" src="https://github.com/user-attachments/assets/1a590e1d-4162-4c55-83f8-c632ef3f75c3" />
@@ -159,7 +172,7 @@ By default, the daemon is disconnected. Click the 'CONNECT' button in the topbar
 
 ----
 
-## Testing
+## Development and Testing
 
 Initially kept Spawn process buttons for testing.
 
@@ -168,7 +181,6 @@ Initially kept Spawn process buttons for testing.
 The dashboard can also be explored in Demo mode, which presents simulated process states and actions without creating or changing host processes.
 
 Verifying against my own system's process table (by running htop):
-
 
 ----
 
@@ -186,7 +198,7 @@ A key challenge was connecting a browser interface to live operating-system proc
 
 This was my first time using Kiro. I learned to use project steering, specs, and agents to organize requirements and implementation work. I also learned more about Linux and Windows process metadata, Rust system monitoring, local web interfaces, and how operating-system permissions and confinement affect process management.
 
----
+----
 
 ## Future Additions
 
@@ -199,6 +211,12 @@ Add macOS process monitoring and platform-specific process actions in a later it
 Sys Sweep brings live process information into a visual dashboard and adds context to process activity through classification, metadata, and guided actions. Building it was a way to explore how a local monitoring tool can make system behavior easier to understand while keeping operating-system actions visible and confirmation-based.
 
 It was a fun process overall
+
+----
+
+## License
+
+The Sys Sweep project source is available under the MIT License; see [LICENSE](LICENSE). Bundled third-party assets retain their own licenses, listed in [THIRD_PARTY_NOTICES.md](assets/vendor/THIRD_PARTY_NOTICES.md).
 
 ----
 

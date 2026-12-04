@@ -43,6 +43,7 @@ struct Counts {
 struct ApiSnapshot {
     sampled_at_unix_secs: u64,
     host_os: &'static str,
+    isolation_supported: bool,
     uptime_secs: u64,
     cpu_percent: f32,
     total_memory_bytes: u64,
@@ -229,6 +230,15 @@ fn serve_terminate(stream: &mut TcpStream, state: &SharedState, query: &str) -> 
 }
 
 fn serve_network_isolation(stream: &mut TcpStream, state: &SharedState, query: &str, isolate: bool) -> io::Result<()> {
+    if env::var_os("SNAP").is_some() {
+        return action_error(
+            stream,
+            501,
+            "isolation_unavailable_in_snap",
+            "Network isolation is unavailable in the strict Snap build because Snap confinement does not grant access to the host systemd manager.",
+        );
+    }
+
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (state, query, isolate);
@@ -672,6 +682,7 @@ fn filtered_snapshot(snapshot: SystemSnapshot, query: &str) -> ApiSnapshot {
     ApiSnapshot {
         sampled_at_unix_secs: snapshot.sampled_at_unix_secs,
         host_os: snapshot.host_os,
+        isolation_supported: cfg!(target_os = "linux") && env::var_os("SNAP").is_none(),
         uptime_secs: snapshot.uptime_secs,
         cpu_percent: snapshot.cpu_percent,
         total_memory_bytes: snapshot.total_memory_bytes,
@@ -769,6 +780,8 @@ fn serve_static(stream: &mut TcpStream, path: &str) -> io::Result<()> {
         Some("ico") => "image/x-icon",
         Some("mp3") => "audio/mpeg",
         Some("js") => "text/javascript; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
         _ => "application/octet-stream",
     };
     response_bytes(stream, 200, "OK", content_type, &body)

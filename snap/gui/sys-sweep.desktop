@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sys Sweep
+Comment=Monitor processes and system health
+Exec=sys-sweep.sys-sweep
+Icon=sys-sweep
+Terminal=false
+Categories=System;
+StartupNotify=true

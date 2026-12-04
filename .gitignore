@@ -8,6 +8,10 @@ build/
 __pycache__/
 *.pyc
 target/
+parts/
+stage/
+prime/
+*.snap
 # .kiro and subdirectories
 !.kiro/
 !.kiro/**

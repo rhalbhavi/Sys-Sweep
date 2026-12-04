@@ -48,6 +48,7 @@ pub(crate) struct ProcessIdentity {
 #[derive(Clone, Serialize)]
 pub(crate) struct ProcessSnapshot {
     pub(crate) identity: ProcessIdentity,
+    pub(crate) is_isolated: bool,
     pub(crate) name: String,
     pub(crate) display_name: String,
     pub(crate) executable_name: String,
@@ -81,7 +82,7 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| process.name().to_owned());
-    let role_description = describe_process_role(&executable_name, process.cmd());
+    let role_description = describe_process_role(&executable_name, process.name(), process.cmd());
     let display_name = display_process_name(process.name(), &executable_name, process.cmd());
     let category = classify_process_category(&executable_name, process.cmd()).to_owned();
 
@@ -90,6 +91,7 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
             pid,
             start_time_unix_secs: process.start_time(),
         },
+        is_isolated: crate::server::is_process_network_isolated(pid, process.start_time()),
         // Copy the borrowed name into the snapshot.
         name: process.name().to_owned(),
         display_name,
@@ -125,8 +127,8 @@ fn classify_process_category(executable_name: &str, args: &[String]) -> &'static
     }
 
     if matches!(name,
-        "postgres" | "postmaster" | "mysqld" | "mariadbd" | "mongod" |
-        "mongos" | "redis-server" | "memcached" | "couchdb" | "influxd" |
+        "postgres" | "postmaster" | "mysqld" | "mariadbd" | "mongod" | "mongodb" |
+        "mongos" | "mongosh" | "redis-server" | "memcached" | "couchdb" | "influxd" |
         "clickhouse-server" | "cockroach"
     ) {
         return "Database";
@@ -146,28 +148,29 @@ fn classify_process_category(executable_name: &str, args: &[String]) -> &'static
         "nginx" | "apache2" | "httpd" | "caddy" | "lighttpd" | "haproxy" |
         "sshd" | "ssh" | "curl" | "wget" | "networkmanager" |
         "wpa_supplicant" | "systemd-resolved" | "systemd-networkd" |
-        "avahi-daemon" | "dnsmasq"
-    ) || (matches!(name, "code" | "code-oss" | "code-insiders")
+        "avahi-daemon" | "dnsmasq" | "uvicorn"
+    ) || has_option_value(args, "-m", "uvicorn") || (matches!(name, "code" | "code-oss" | "code-insiders")
         && has_option_value(args, "--utility-sub-type", "network.mojom.NetworkService")) {
         return "Net/Web";
     }
 
     if matches!(name,
-        "systemd" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
+        "systemd" | "systemd-journal" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
         "dbus-daemon" | "dbus-broker" | "dbus-broker-launch" | "init" | "udevd" |
         "dconf-service" |
         "cron" | "crond" | "rsyslogd" | "gdm" | "gdm3" | "lightdm" |
-        "gnome-shell" | "xorg" | "xwayland" | "pulseaudio" | "pipewire" |
+        "gnome-shell" | "xorg" | "xwayland" | "pulseaudio" | "pipewire" | "pipewire-pulse" |
+        "thermald" | "ibus" | "ibus-daemon" |
         "wireplumber" | "upowerd" | "udisksd" | "xdg-desktop-portal" |
         "xdg-document-portal"
-    ) {
+    ) || name.starts_with("ibus-") {
         return "System";
     }
 
     "App/Worker"
 }
 
-fn describe_process_role(executable_name: &str, args: &[String]) -> String {
+fn describe_process_role(executable_name: &str, process_name: &str, args: &[String]) -> String {
     let normalized_name = executable_name
         .rsplit(['/', '\\'])
         .next()
@@ -175,8 +178,76 @@ fn describe_process_role(executable_name: &str, args: &[String]) -> String {
         .to_ascii_lowercase();
     let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
 
+    let normalized_process_name = process_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(process_name)
+        .to_ascii_lowercase();
+    let normalized_process_name = normalized_process_name.strip_suffix(".exe").unwrap_or(&normalized_process_name);
+    let is_agy_command = args.iter().any(|arg| {
+        arg.rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("agy"))
+    });
+
+    if normalized_name == "gjs" || normalized_process_name == "gjs" {
+        return "GJS (GNOME JavaScript) is a JavaScript runtime with bindings to GNOME libraries. It can run GNOME applications, Shell extensions, and other JavaScript programs; the exact task depends on the script it was started with.".to_owned();
+    }
+    if normalized_name == "agy" || normalized_process_name == "agy" || is_agy_command {
+        return "agy is the Google Antigravity command-line client for running terminal-based coding-agent sessions. It can work with project files and commands; the exact session or task is not available from the process name alone.".to_owned();
+    }
+
+    if normalized_name.starts_with("codex") {
+        return "OpenAI Codex coding agent works with a software project to read, write, review, and run code-related tasks.".to_owned();
+    }
+    if normalized_name.starts_with("copilot") {
+        return "GitHub Copilot coding assistant can suggest code, answer questions about a project, and help carry out coding tasks.".to_owned();
+    }
+    if normalized_name == "uvicorn" || has_option_value(args, "-m", "uvicorn") {
+        return "Uvicorn is a Python ASGI server that runs an application and handles its web requests.".to_owned();
+    }
+
     if normalized_name == "gnome-shell" {
         return "GNOME Shell provides the desktop interface, including window management, workspaces, notifications, and compositing.".to_owned();
+    }
+    if normalized_name == "xwayland" {
+        return "Xwayland is an X server that handles windows, drawing, and input for X11 applications. X11 applications are programs built for the X Window System; Xwayland translates their requests so they can run within a Wayland desktop session.".to_owned();
+    }
+    if normalized_name == "thermald" {
+        return "Thermald monitors processor temperature and coordinates supported cooling controls to help prevent overheating.".to_owned();
+    }
+    if normalized_name == "ibus-daemon" || normalized_name == "ibus" {
+        return "IBus is a desktop input-method service. It connects applications to language input tools used to type and compose text, including for languages that need specialized keyboards or composition.".to_owned();
+    }
+    if normalized_name.starts_with("ibus-engine-") {
+        return "An IBus input-method engine that provides language-specific text entry and composition to desktop applications.".to_owned();
+    }
+    if normalized_name.starts_with("ibus-") {
+        return "An IBus desktop helper that supports input methods, text entry, or related desktop integration.".to_owned();
+    }
+    if matches!(normalized_name, "mongod" | "mongodb") {
+        return "MongoDB database server that stores and serves data for MongoDB applications.".to_owned();
+    }
+    if normalized_name == "mongos" {
+        return "MongoDB router that directs application requests to the appropriate servers in a sharded cluster.".to_owned();
+    }
+    if normalized_name == "mongosh" {
+        return "MongoDB shell used to connect to MongoDB deployments and run database commands.".to_owned();
+    }
+    if normalized_name == "containerd" {
+        return "Containerd manages the lifecycle of containers, including starting them and managing their images and runtime tasks.".to_owned();
+    }
+    if normalized_name.starts_with("containerd-shim") {
+        return "Containerd shim keeps a container task connected to containerd while the container is running.".to_owned();
+    }
+    if normalized_name == "runc" {
+        return "Runc creates and starts containers using the Open Container Initiative runtime specification.".to_owned();
+    }
+    if normalized_name == "conmon" {
+        return "Conmon monitors a container process and manages its logs and exit status.".to_owned();
+    }
+    if normalized_name.starts_with("docker-proxy") {
+        return "Docker proxy forwards traffic between host network ports and ports exposed by Docker containers.".to_owned();
     }
     if matches!(normalized_name, "kiro" | "kiro-ide") {
         if has_option_value(args, "--type", "renderer") {
@@ -213,7 +284,8 @@ fn describe_process_role(executable_name: &str, args: &[String]) -> String {
         "systemd-resolved" => Some("Local DNS and name-resolution service for applications and system components."),
         "polkitd" => Some("PolicyKit authorization service that checks whether a user or process may perform privileged actions."),
         "gdm" | "gdm3" | "lightdm" => Some("Display manager that starts the graphical login screen and desktop session."),
-        "pipewire" | "pulseaudio" => Some("Multimedia service that routes audio and video streams between applications and devices."),
+        "xwayland" => Some("Xwayland is an X server that handles windows, drawing, and input for X11 applications. X11 applications are programs built for the X Window System; Xwayland translates their requests so they can run within a Wayland desktop session."),
+        "pipewire" | "pipewire-pulse" | "pulseaudio" => Some("Multimedia service that routes audio and video streams between applications and devices."),
         "wireplumber" => Some("PipeWire session manager that applies desktop policy to audio and video devices and streams."),
         "udisksd" => Some("Disk and storage service that provides device discovery and mounting operations to desktop applications."),
         "upowerd" => Some("Power-device service that reports battery and power-source state to the desktop."),
@@ -267,7 +339,9 @@ fn describe_process_role(executable_name: &str, args: &[String]) -> String {
     match normalized_name {
         "systemd" if has_argument(args, "--user") => "systemd manages services in the current user session.".to_owned(),
         "systemd" => "systemd manages system services and startup tasks.".to_owned(),
-        "systemd-journald" => "systemd-journald collects and manages system and service logs.".to_owned(),
+        "systemd-journal" | "systemd-journald" => "systemd-journald collects and manages system and service logs.".to_owned(),
+        "xournalpp" => "Xournal++ is a desktop note-taking application for handwritten notes, drawing, and PDF annotation.".to_owned(),
+        "xournal" => "Xournal is a desktop note-taking application for handwritten notes, drawing, and PDF annotation.".to_owned(),
         "dbus-daemon" | "dbus-broker" => "The D-Bus message bus routes local messages between desktop and system services.".to_owned(),
         name if name.starts_with("python") => "Python runs a script, module, or application.".to_owned(),
         "bash" | "zsh" | "fish" | "sh" => "This command-line shell runs commands and scripts for a user or service.".to_owned(),
@@ -293,12 +367,80 @@ fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -
         .unwrap_or(executable_name)
         .to_ascii_lowercase();
     let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
+    let normalized_os_name = os_name.to_ascii_lowercase();
+    let is_agy_command = args.iter().any(|arg| {
+        arg.rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("agy"))
+    });
+
+    if normalized_name == "gjs" || normalized_os_name == "gjs" {
+        return "gjs (GNOME JavaScript runtime)".to_owned();
+    }
+    if normalized_name == "agy" || normalized_os_name == "agy" || is_agy_command {
+        return "agy (Antigravity CLI)".to_owned();
+    }
+
+    if normalized_name.starts_with("codex") {
+        return "codex (coding agent)".to_owned();
+    }
+    if normalized_name.starts_with("copilot") {
+        return "copilot (coding assistant)".to_owned();
+    }
+    if normalized_name == "uvicorn" || has_option_value(args, "-m", "uvicorn") {
+        return "uvicorn (ASGI server)".to_owned();
+    }
 
     if normalized_name == "gnome-shell" {
         return "gnome-shell (desktop shell)".to_owned();
     }
+    if normalized_name == "xwayland" {
+        return "Xwayland (X server)".to_owned();
+    }
     if normalized_name == "dockerd" {
         return "dockerd (background service)".to_owned();
+    }
+    if normalized_name == "xournalpp" {
+        return "Xournal++ (notes app)".to_owned();
+    }
+    if normalized_name == "xournal" {
+        return "Xournal (notes app)".to_owned();
+    }
+    if normalized_name == "containerd" {
+        return "containerd (container runtime)".to_owned();
+    }
+    if normalized_name.starts_with("containerd-shim") {
+        return format!("{normalized_name} (container supervisor)");
+    }
+    if normalized_name == "runc" {
+        return "runc (container runtime)".to_owned();
+    }
+    if normalized_name == "conmon" {
+        return "conmon (container monitor)".to_owned();
+    }
+    if normalized_name.starts_with("docker-proxy") {
+        return "docker-proxy (port forwarding service)".to_owned();
+    }
+    if matches!(normalized_name, "mongod" | "mongodb") {
+        return "mongodb (database server)".to_owned();
+    }
+    if normalized_name == "mongos" {
+        return "mongodb (cluster router)".to_owned();
+    }
+    if normalized_name == "mongosh" {
+        return "mongosh (database shell)".to_owned();
+    }
+    if normalized_name == "thermald" {
+        return "thermald (thermal management service)".to_owned();
+    }
+    if normalized_name == "ibus-daemon" || normalized_name == "ibus" {
+        return "ibus-daemon (input method service)".to_owned();
+    }
+    if normalized_name.starts_with("ibus-engine-") {
+        return format!("{normalized_name} (input method engine)");
+    }
+    if normalized_name.starts_with("ibus-") {
+        return format!("{normalized_name} (input method helper)");
     }
     if matches!(normalized_name, "dconf-service") {
         return "dconf-service (settings service)".to_owned();
@@ -310,14 +452,14 @@ fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -
         return "sys-sweep-daemon (background service)".to_owned();
     }
     if matches!(normalized_name,
-        "systemd" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
+        "systemd" | "systemd-journal" | "systemd-journald" | "systemd-logind" | "systemd-udevd" |
         "dbus-daemon" | "dbus-broker" | "dbus-broker-launch"
     ) {
         return format!("{normalized_name} (background service)");
     }
     if matches!(normalized_name,
         "networkmanager" | "systemd-resolved" | "polkitd" | "gdm" | "gdm3" | "lightdm" |
-        "pipewire" | "pulseaudio" | "wireplumber" | "udisksd" | "upowerd" |
+        "pipewire" | "pipewire-pulse" | "pulseaudio" | "wireplumber" | "xwayland" | "udisksd" | "upowerd" |
         "gnome-keyring-daemon" | "xdg-desktop-portal" | "xdg-document-portal" | "avahi-daemon" |
         "udevd"
     ) {

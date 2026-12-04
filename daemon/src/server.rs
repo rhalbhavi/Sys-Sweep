@@ -1,11 +1,13 @@
 use crate::classification::ProcessClassification;
 use crate::{snapshot, ClassificationTracker, SystemSnapshot};
 use serde::Serialize;
+use std::env;
 use std::error::Error;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -132,6 +134,8 @@ fn handle_connection(mut stream: TcpStream, state: SharedState) -> io::Result<()
     if method == "POST" {
         return match path {
             "/api/v1/processes/terminate" => serve_terminate(&mut stream, &state, query),
+            "/api/v1/processes/isolate" => serve_network_isolation(&mut stream, &state, query, true),
+            "/api/v1/processes/release-isolation" => serve_network_isolation(&mut stream, &state, query, false),
             _ => response(&mut stream, 404, "Not Found", "text/plain", "Not found\n"),
         };
     }
@@ -142,7 +146,7 @@ fn handle_connection(mut stream: TcpStream, state: SharedState) -> io::Result<()
     match path {
         "/api/v1/snapshot" => serve_snapshot(&mut stream, &state, query),
         "/api/v1/events" => serve_events(stream, state, query),
-        "/" | "/index.html" | "/styles.css" => serve_static(&mut stream, path),
+        "/" | "/index.html" | "/styles.css" | "/app.js" => serve_static(&mut stream, path),
         _ if path.starts_with("/assets/") => serve_static(&mut stream, path),
         _ => response(&mut stream, 404, "Not Found", "text/plain", "Not found\n"),
     }
@@ -224,6 +228,269 @@ fn serve_terminate(stream: &mut TcpStream, state: &SharedState, query: &str) -> 
     }
 }
 
+fn serve_network_isolation(stream: &mut TcpStream, state: &SharedState, query: &str, isolate: bool) -> io::Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (state, query, isolate);
+        return action_error(stream, 501, "isolation_unsupported", "Real process network isolation is currently supported only on Linux with systemd.");
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let params = query_params(query);
+        let Some(pid) = params.get("pid").and_then(|value| value.parse::<u32>().ok()) else {
+            return action_error(stream, 400, "invalid_pid", "A valid process ID is required.");
+        };
+        let Some(start_time) = params.get("start_time_unix_secs").and_then(|value| value.parse::<u64>().ok()) else {
+            return action_error(stream, 400, "invalid_identity", "The process start time is required.");
+        };
+
+        let current_identity = {
+            let (lock, _) = &**state;
+            let guard = match lock.lock() {
+                Ok(guard) => guard,
+                Err(_) => return action_error(stream, 500, "state_unavailable", "The daemon state is unavailable."),
+            };
+            guard.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.processes.iter().any(|process| {
+                    process.identity.pid == pid && process.identity.start_time_unix_secs == start_time
+                })
+            })
+        };
+        if !current_identity {
+            return action_error(stream, 409, "stale_process", "That process identity is no longer in the latest snapshot. Refresh and try again.");
+        }
+        if pid == std::process::id() {
+            return action_error(stream, 409, "daemon_isolation_denied", "Sys Sweep cannot isolate its own daemon process.");
+        }
+
+        let mut system = System::new();
+        system.refresh_processes();
+        let Some(process) = system.process(Pid::from(pid as usize)) else {
+            return action_error(stream, 409, "process_exited", "The selected process has already exited.");
+        };
+        if process.start_time() != start_time {
+            return action_error(stream, 409, "pid_reused", "That PID now belongs to a different process. Refresh before trying again.");
+        }
+        if format!("{:?}", process.status()).eq_ignore_ascii_case("zombie") {
+            return action_error(stream, 409, "process_exited", "The selected process has already stopped and cannot be isolated.");
+        }
+
+        let already_isolated = is_process_network_isolated(pid, start_time);
+        if isolate && already_isolated {
+            return action_response(stream, 200, "already_isolated", "Systemd is already blocking IP network traffic for this process.");
+        }
+        if !isolate && !already_isolated {
+            return action_error(stream, 409, "not_isolated", "This process does not have active Sys Sweep network isolation.");
+        }
+
+        let unit = isolation_unit_name(pid, start_time);
+        let result = if isolate {
+            if process_in_isolation_scope(pid, start_time) {
+                set_scope_network_deny(&unit, true)
+            } else {
+                let Some(origin_cgroup) = unified_cgroup_path(pid) else {
+                    return action_error(stream, 501, "cgroup_unsupported", "This process is not in a unified Linux cgroup that Sys Sweep can manage.");
+                };
+                start_isolation_scope(&unit, pid, &origin_cgroup).and_then(|()| {
+                    set_scope_network_deny(&unit, true).map_err(|error| {
+                        let restore = restore_process_cgroup(pid, start_time, &origin_cgroup);
+                        match restore {
+                            Ok(()) => error,
+                            Err(restore_error) => format!("{error}. The original process scope could not be restored: {restore_error}"),
+                        }
+                    })
+                })
+            }
+        } else {
+            let origin_cgroup = isolation_scope_origin(&unit).unwrap_or_default();
+            set_scope_network_deny(&unit, false).and_then(|()| {
+                if origin_cgroup.is_empty() {
+                    return Err("The network policy was cleared, but Sys Sweep could not read the original process scope to restore its cgroup membership.".to_owned());
+                }
+                restore_process_cgroup(pid, start_time, &origin_cgroup)
+            })
+        };
+        if let Err(message) = result {
+            return action_error_owned(stream, 403, "isolation_failed", &message);
+        }
+
+        let expected_isolated = isolate;
+        let mut outcome_confirmed = false;
+        for _ in 0..40 {
+            if is_process_network_isolated(pid, start_time) == expected_isolated {
+                outcome_confirmed = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !outcome_confirmed {
+            return action_error(stream, 501, "isolation_unconfirmed", "Linux could not confirm that this process's network was blocked. The system may not support or allow the required network filtering. Treat the process as not isolated.");
+        }
+
+        if isolate {
+            action_response(stream, 200, "isolated", "Systemd applied an IPv4/IPv6 deny policy to the process scope. Child processes may share the scope, existing sockets may not inherit the policy, and Unix-domain sockets are not blocked.")
+        } else {
+            action_response(stream, 200, "released", "Systemd network isolation was released for this process.")
+        }
+    }
+}
+
+pub(crate) fn isolation_unit_name(pid: u32, start_time_unix_secs: u64) -> String {
+    format!("sys-sweep-isolate-{pid}-{start_time_unix_secs}.scope")
+}
+
+fn process_in_isolation_scope(pid: u32, start_time_unix_secs: u64) -> bool {
+    let cgroup_file = format!("/proc/{pid}/cgroup");
+    let Ok(contents) = fs::read_to_string(cgroup_file) else { return false; };
+    contents.contains(&isolation_unit_name(pid, start_time_unix_secs))
+}
+
+fn unified_cgroup_path(pid: u32) -> Option<String> {
+    let contents = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    contents.lines().find_map(|line| line.strip_prefix("0::").map(str::to_owned))
+}
+
+fn isolation_scope_origin(unit: &str) -> Option<String> {
+    let unit_path = unit
+        .chars()
+        .map(|character| match character {
+            '-' => "_2d".to_owned(),
+            '.' => "_2e".to_owned(),
+            value if value.is_ascii_alphanumeric() || value == '_' => value.to_string(),
+            value => format!("_{:02x}", value as u32),
+        })
+        .collect::<String>();
+    let path = format!("/org/freedesktop/systemd1/unit/{unit_path}");
+    let output = Command::new("busctl")
+        .args([
+            "--system", "get-property", "org.freedesktop.systemd1", &path,
+            "org.freedesktop.systemd1.Unit", "Description",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let description = String::from_utf8_lossy(&output.stdout);
+    description.split_once("origin=")?.1.trim().trim_matches('"').split_whitespace().next().map(str::to_owned)
+}
+
+fn restore_process_cgroup(pid: u32, start_time_unix_secs: u64, origin_cgroup: &str) -> Result<(), String> {
+    if !process_in_isolation_scope(pid, start_time_unix_secs) {
+        return Err("The selected process is no longer in its Sys Sweep isolation scope.".to_owned());
+    }
+    let components = origin_cgroup.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    let unit_index = components.iter().rposition(|component| {
+        [".scope", ".service", ".slice"].iter().any(|suffix| component.ends_with(suffix))
+    }).ok_or_else(|| "The original cgroup does not map to a systemd unit.".to_owned())?;
+    let unit = components[unit_index];
+    let subgroup = components.iter().skip(unit_index + 1).copied().collect::<Vec<_>>().join("/");
+    if !unit.chars().all(|value| value.is_ascii_alphanumeric() || "_.@:-".contains(value))
+        || !subgroup.chars().all(|value| value.is_ascii_alphanumeric() || "_./@:-".contains(value))
+    {
+        return Err("The original cgroup contains an unsupported systemd unit path.".to_owned());
+    }
+    let pid = pid.to_string();
+    let args = [
+        "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager", "AttachProcessesToUnit", "ssau",
+        unit, &subgroup, "1", &pid,
+    ];
+    run_busctl(&args)
+}
+
+pub(crate) fn is_process_network_isolated(pid: u32, start_time_unix_secs: u64) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !process_in_isolation_scope(pid, start_time_unix_secs) {
+            return false;
+        }
+        let unit_path = isolation_unit_name(pid, start_time_unix_secs)
+            .chars()
+            .map(|character| match character {
+                '-' => "_2d".to_owned(),
+                '.' => "_2e".to_owned(),
+                value if value.is_ascii_alphanumeric() || value == '_' => value.to_string(),
+                value => format!("_{:02x}", value as u32),
+            })
+            .collect::<String>();
+        let output = Command::new("busctl")
+            .args([
+                "--system", "get-property", "org.freedesktop.systemd1",
+                &format!("/org/freedesktop/systemd1/unit/{unit_path}"),
+                "org.freedesktop.systemd1.ResourceControl", "IPAddressDeny",
+            ])
+            .output();
+        let Ok(output) = output else { return false; };
+        if !output.status.success() {
+            return false;
+        }
+        let property = String::from_utf8_lossy(&output.stdout);
+        property.split_whitespace().nth(1).and_then(|count| count.parse::<usize>().ok()).unwrap_or(0) > 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, start_time_unix_secs);
+        false
+    }
+}
+
+fn start_isolation_scope(unit: &str, pid: u32, origin_cgroup: &str) -> Result<(), String> {
+    let pid = pid.to_string();
+    let description = format!("Sys Sweep network isolation origin={origin_cgroup}");
+    let args = [
+        "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager", "StartTransientUnit",
+        "ssa(sv)a(sa(sv))", unit, "fail", "2", "PIDs", "au", "1",
+        &pid, "Description", "s", &description, "0",
+    ];
+    run_busctl(&args)
+}
+
+fn set_scope_network_deny(unit: &str, enabled: bool) -> Result<(), String> {
+    let property = if enabled { "IPAddressDeny=any" } else { "IPAddressDeny=" };
+    let output = Command::new("systemctl")
+        .args(["set-property", "--runtime", unit, property])
+        .output()
+        .map_err(|error| format!("Could not run systemctl: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if error.contains("AccessDenied") || error.to_lowercase().contains("permission denied") {
+            Err("The system manager denied isolation. This operation requires administrator authorization on this host.".to_owned())
+        } else if error.contains("IPAddressDeny") || error.to_lowercase().contains("not supported") {
+            Err(format!("This host does not support systemd IP network filtering: {error}"))
+        } else {
+            Err(format!("The system manager could not change the network policy: {error}"))
+        }
+    }
+}
+
+fn run_busctl(args: &[&str]) -> Result<(), String> {
+    let output = Command::new("busctl")
+        .arg("--system")
+        .args(args)
+        .output()
+        .map_err(|error| format!("Could not run systemd busctl: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if error.contains("AccessDenied") || error.to_lowercase().contains("permission denied") {
+            "The system manager denied isolation. This operation requires administrator authorization on this host.".to_owned()
+        } else if error.contains("IPAddressDeny") || error.contains("not supported") {
+            format!("This host does not support systemd IP network filtering: {error}")
+        } else if error.is_empty() {
+            "The system manager could not apply process network isolation.".to_owned()
+        } else {
+            format!("The system manager could not apply process network isolation: {error}")
+        };
+        Err(message)
+    }
+}
+
 fn action_response(stream: &mut TcpStream, code: u16, status: &'static str, message: &str) -> io::Result<()> {
     let body = serde_json::to_vec(&ActionResponse { status, message: message.to_owned() }).map_err(io::Error::other)?;
     let reason = if code == 202 { "Accepted" } else { "OK" };
@@ -231,6 +498,21 @@ fn action_response(stream: &mut TcpStream, code: u16, status: &'static str, mess
 }
 
 fn action_error(stream: &mut TcpStream, code: u16, error_code: &'static str, message: &'static str) -> io::Result<()> {
+    let body = serde_json::to_vec(&ApiError {
+        error: ErrorDetail { code: error_code, message, retryable: code == 409 },
+    }).map_err(io::Error::other)?;
+    let reason = match code {
+        400 => "Bad Request",
+        403 => "Forbidden",
+        409 => "Conflict",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        _ => "Error",
+    };
+    response_bytes(stream, code, reason, "application/json; charset=utf-8", &body)
+}
+
+fn action_error_owned(stream: &mut TcpStream, code: u16, error_code: &'static str, message: &str) -> io::Result<()> {
     let body = serde_json::to_vec(&ApiError {
         error: ErrorDetail { code: error_code, message, retryable: code == 409 },
     }).map_err(io::Error::other)?;
@@ -464,8 +746,15 @@ fn serve_events(mut stream: TcpStream, state: SharedState, query: &str) -> io::R
 
 fn serve_static(stream: &mut TcpStream, path: &str) -> io::Result<()> {
     let relative = if path == "/" { "index.html" } else { path.trim_start_matches('/') };
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().unwrap_or(Path::new("."));
+    let root = env::var_os("SYS_SWEEP_ASSET_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("SNAP").map(|snap_root| PathBuf::from(snap_root).join("share/sys-sweep")))
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        });
     let canonical_root = root.canonicalize()?;
     let file_path = canonical_root.join(relative).canonicalize();
     let Ok(file_path) = file_path else { return response(stream, 404, "Not Found", "text/plain", "Not found\n"); };

@@ -110,6 +110,13 @@ after the first snapshot and animate bar updates and reordering. The dashboard
 SHALL continue to show the aggregate healthy count and preserve the existing
 toolbar filters.
 
+For existing process identities, grouped-bar updates SHALL preserve each bar's
+identity and animate its current length and vertical position from the prior
+sample. They SHALL NOT recreate an existing bar from its zero baseline for
+ordinary metric changes. Order entries by the larger normalized CPU or memory
+usage first, then by CPU and memory as tie-breakers; animate a bar's vertical
+movement when that ranking changes.
+
 3.11. THE SYSTEM SHALL report kernel tasks as a separate informational count;
 it SHALL NOT include them in active/healthy process totals or anomaly records.
 
@@ -132,6 +139,14 @@ processes omitted from cards by category filters or the six-card healthy limit,
 and SHALL exclude kernel tasks. WHEN no process snapshot is available, the
 Health percentage SHALL display as unavailable rather than imply a score.
 
+3.16. WHEN the user starts Demo Mode, THE DASHBOARD SHALL add clearly marked,
+synthetic Rogue and Zombie examples to the cards and charts without adding them
+to daemon snapshots, host process counts, or Health calculations. Demo records
+SHALL use non-PID demo identifiers. Demo actions MAY update synthetic state,
+but SHALL NOT send process-control requests. WHEN the user resets Demo Mode, THE
+DASHBOARD SHALL remove the synthetic records and report that no host process was
+created or changed.
+
 ### 4. Local access and privacy
 
 4.1. THE SYSTEM SHALL bind the HTTP API only to `127.0.0.1` and serve the
@@ -140,9 +155,14 @@ dashboard and API from the same origin.
 4.2. THE SYSTEM SHALL NOT expose a remote listener, upload process data, or
 persist snapshots by default.
 
-4.3. THE SYSTEM SHALL expose read-only snapshot and event-stream operations
-and one local process-termination operation: `POST /api/v1/processes/terminate`.
-No other process-control routes are permitted in this milestone.
+4.3. THE SYSTEM SHALL expose read-only snapshot and event-stream operations and
+identity-checked local process-control operations for termination and Linux IP
+network isolation. Isolation SHALL use a systemd system scope with
+`IPAddressDeny=any`, require explicit dashboard confirmation, and return an
+error when system-manager authorization or cgroup BPF support is unavailable.
+A corresponding release operation SHALL clear that scope's network-deny
+policy. The daemon SHALL NOT claim isolation unless systemd confirms the policy
+and process identity.
 
 4.4. WHEN the user selects Connect, THE DASHBOARD SHALL open the local event
 stream and update live process data. WHEN the user selects Disconnect, THE

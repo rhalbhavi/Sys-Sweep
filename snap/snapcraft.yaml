@@ -1,0 +1,34 @@
+name: sys-sweep-prototype
+version: '0.1.0'
+summary: Strict-confinement process-monitoring prototype
+description: |
+  Development prototype for validating Sys Sweep process visibility and local
+  dashboard serving under strict Snap confinement. This is not a release
+  package: system-observe and process-control require manual connections here.
+base: core24
+grade: devel
+confinement: strict
+
+parts:
+  daemon:
+    plugin: rust
+    source: .
+    rust-path: daemon
+
+  dashboard:
+    plugin: nil
+    source: .
+    override-build: |
+      install -d "$CRAFT_PART_INSTALL/share/sys-sweep"
+      install -m 0644 index.html "$CRAFT_PART_INSTALL/share/sys-sweep/index.html"
+      install -m 0644 app.js "$CRAFT_PART_INSTALL/share/sys-sweep/app.js"
+      install -m 0644 styles.css "$CRAFT_PART_INSTALL/share/sys-sweep/styles.css"
+      cp -a assets "$CRAFT_PART_INSTALL/share/sys-sweep/assets"
+
+apps:
+  sys-sweep:
+    command: bin/sys-sweep-daemon
+    plugs:
+      - network-bind
+      - system-observe
+      - process-control

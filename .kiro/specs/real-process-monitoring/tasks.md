@@ -38,6 +38,8 @@
   identity cannot return to active cards.
 - [x] Hide Repair & Patch for healthy processes and center the remaining
   actions.
+- [x] Add a presentation-only Demo Mode with marked Rogue and Zombie examples,
+  non-PID identifiers, no process actions, and unchanged host counts.
 
 ## Future actions
 

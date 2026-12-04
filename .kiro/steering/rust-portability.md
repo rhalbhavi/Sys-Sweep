@@ -5,9 +5,10 @@ fileMatchPattern: ["daemon/**/*.rs", "daemon/Cargo.toml"]
 
 # Rust Portability and Safety
 
-- Keep sampling and classification read-only. The sole permitted process
-  control is the user-confirmed, identity-checked termination route; do not add
-  isolate, repair, patch, or other host-modification routes.
+- Keep sampling and classification read-only. Process control is limited to
+  user-confirmed, PID-plus-start-time-checked termination and Linux network
+  isolation through a systemd system scope. Do not add repair, patch, or other
+  host-modification routes.
 - Target Windows, Linux, and macOS. Prefer portable `sysinfo` APIs; isolate any
   unavoidable OS-specific behavior behind explicit platform checks and tests.
 - Treat process status, parent visibility, and memory fields as platform- and
@@ -21,5 +22,7 @@ fileMatchPattern: ["daemon/**/*.rs", "daemon/Cargo.toml"]
   evidence window and threshold in tests.
 - Propagate sampling and serialization errors explicitly. Do not return an
   empty successful snapshot after a failed read.
-- Avoid `unsafe` and shelling out for process control. Add a dependency only
+- Avoid `unsafe` and shell interpreters for process control. The Linux network
+  isolation adapter may invoke `busctl` with fixed arguments to call systemd's
+  D-Bus API; it must not interpolate untrusted shell text. Add a dependency only
   when its portability and maintenance cost are justified.

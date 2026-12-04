@@ -3,6 +3,7 @@
     // Default Mock Process Dataset with Sub-categories (retired; live data only).
     const INITIAL_PROCESSES = [];
     const MAX_REAPED_PROCESSES = 3;
+    const MAX_HEALTHY_CARDS = 24;
     const UI_METRICS_INTERVAL_MS = 3000;
 
     function formatProcessDuration(value) {
@@ -73,6 +74,9 @@
       if (['kiro', 'kiro-ide'].includes(normalizedName) && roleDescription.toLowerCase().includes('desktop ide')) {
         return 'kiro (desktop IDE)';
       }
+      if (normalizedName.startsWith('codex')) return 'codex (coding agent)';
+      if (normalizedName.startsWith('copilot')) return 'copilot (coding assistant)';
+      if (normalizedName === 'uvicorn') return 'uvicorn (ASGI server)';
       if (normalizedName === 'dockerd') return 'dockerd (background service)';
       if (['sys-sweep-daemo', 'sys-sweep-daemon'].includes(normalizedName) || rawName === 'sys-sweep-daemo') return 'sys-sweep-daemon (background service)';
       if (['systemd', 'systemd-journald', 'dbus-daemon', 'dbus-broker'].includes(normalizedName)
@@ -80,6 +84,109 @@
         return `${rawName || executableName} (background service)`;
       }
       return rawName || executableName || '(name unavailable)';
+    }
+
+    function getProcessBio(process, includeMetrics = true) {
+      const genericReason = 'No configured anomaly was detected in the available process data.';
+      const anomalyReason = process.bio && process.bio !== genericReason ? process.bio : '';
+      const category = process.category || 'App/Worker';
+      const categoryArticle = /^[aeiou]/i.test(category) ? 'an' : 'a';
+      const role = process.roleDescription && !process.roleDescription.toLowerCase().includes('role unknown')
+        ? process.roleDescription
+        : `The operating system lists “${process.osName || process.name}” - executable: ${process.executableName || 'path unavailable'}. It is ${categoryArticle} ${category} process, but its exact purpose is unclear.`;
+      const activity = `Currently using ${Number(process.cpu || 0).toFixed(2)}% CPU and ${Number(process.mem || 0).toFixed(2)} MB of memory.`;
+      const description = process.isDemo
+        ? (process.bio || role)
+        : [role, anomalyReason].filter(Boolean).join(' ');
+      return includeMetrics ? `${description} ${activity}` : description;
+    }
+
+    function hasSpecificProcessInfo(process) {
+      const genericReason = 'No configured anomaly was detected in the available process data.';
+      return Boolean(process.isDemo
+        || (process.roleDescription && !process.roleDescription.toLowerCase().includes('role unknown'))
+        || (process.bio && process.bio !== genericReason));
+    }
+
+    function getProcessGroupKey(process) {
+      const executable = String(process.executableName || process.osName || process.name || '')
+        .replace(/\\/g, '/')
+        .split('/')
+        .pop()
+        .toLowerCase()
+        .replace(/\.exe$/, '');
+      if (['chrome', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'brave', 'brave-browser'].includes(executable)
+        || executable.startsWith('chrome_crashpad')) return 'family:chromium-browser';
+      if (['code', 'code-oss', 'code-insiders'].includes(executable)) return 'family:vscode';
+      if (['kiro', 'kiro-ide'].includes(executable)) return 'family:kiro';
+      if (['pipewire', 'pipewire-pulse', 'wireplumber', 'pulseaudio'].includes(executable)) return 'family:audio-stack';
+      if (['dockerd', 'containerd', 'containerd-shim', 'runc', 'conmon', 'docker-proxy'].includes(executable)
+        || executable.startsWith('containerd-shim-') || executable.startsWith('docker-proxy')) return 'family:container-runtime';
+      if (['mongod', 'mongodb', 'mongos', 'mongosh'].includes(executable)) return 'family:mongodb';
+      if (executable === 'ibus' || executable.startsWith('ibus-')) return 'family:ibus';
+      return `executable:${executable || String(process.name || process.id).trim().toLowerCase()}`;
+    }
+
+    function getProcessApplicationLabel(process) {
+      const groupKey = getProcessGroupKey(process);
+      const knownLabels = {
+        'family:chromium-browser': 'Chrome',
+        'family:vscode': 'VS Code',
+        'family:kiro': 'Kiro',
+        'family:audio-stack': 'audio',
+        'family:container-runtime': 'container runtime',
+        'family:mongodb': 'MongoDB',
+        'family:ibus': 'IBus'
+      };
+      if (knownLabels[groupKey]) return knownLabels[groupKey];
+      return String(process.name || process.osName || process.executableName || 'related')
+        .replace(/(?:\s+\([^()]*\))+\s*$/, '')
+        .trim();
+    }
+
+    function groupAndSortProcesses(processes) {
+      if (processes.length < 2) return processes;
+      const isPriorityProcess = process => ['rogue', 'leaking', 'zombie', 'orphan'].includes(process.type);
+      const maxCpu = Math.max(0, ...processes.map(process => Number(process.cpu) || 0));
+      const maxMemory = Math.max(0, ...processes.map(process => Number(process.mem) || 0));
+      const usageScore = process => {
+        const cpu = maxCpu > 0 ? (Number(process.cpu) || 0) / maxCpu : 0;
+        const memory = maxMemory > 0 ? (Number(process.mem) || 0) / maxMemory : 0;
+        return { cpu, memory, score: Math.max(cpu, memory) };
+      };
+      const compareUsage = (left, right) => {
+        const leftUsage = usageScore(left);
+        const rightUsage = usageScore(right);
+        return rightUsage.score - leftUsage.score
+          || rightUsage.cpu - leftUsage.cpu
+          || rightUsage.memory - leftUsage.memory;
+      };
+      const compareCardOrder = (left, right) => Number(isPriorityProcess(right)) - Number(isPriorityProcess(left)) || compareUsage(left, right);
+      const groups = new Map();
+      for (const process of processes) {
+        const key = getProcessGroupKey(process);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(process);
+      }
+      const rankedGroups = [...groups.values()].map(group => ({
+        processes: group.sort(compareCardOrder),
+        hasInfo: group.some(hasSpecificProcessInfo),
+        hasPriority: group.some(isPriorityProcess)
+      }));
+      const priorityProcesses = processes.filter(isPriorityProcess);
+      const highestUsageProcess = (priorityProcesses.length ? priorityProcesses : processes).slice().sort(compareUsage)[0];
+      const highestUsageGroupKey = getProcessGroupKey(highestUsageProcess);
+      const highestUsageGroup = rankedGroups.find(group => getProcessGroupKey(group.processes[0]) === highestUsageGroupKey);
+      const remainingGroups = rankedGroups.filter(group => group !== highestUsageGroup);
+      remainingGroups.sort((left, right) => {
+        if (left.hasPriority !== right.hasPriority) return left.hasPriority ? -1 : 1;
+        if (left.hasInfo !== right.hasInfo) return left.hasInfo ? -1 : 1;
+        return compareUsage(left.processes[0], right.processes[0]);
+      });
+      return [
+        ...highestUsageGroup.processes,
+        ...remainingGroups.flatMap(group => group.processes)
+      ];
     }
 
     function reapProcess(processes, processIdentity, epitaph = 'The process exited after a termination request.', fallbackProcess = null) {
@@ -190,6 +297,66 @@
       }
     };
 
+    function getProcessGuidance(process) {
+      const category = process.category || 'App/Worker';
+
+      if (process.type === 'healthy') {
+        return {
+          whyCare: 'Its resource use contributes to overall system load.',
+          recommendedAction: 'No action is needed based on this snapshot. Check again if resource use rises or the related app or system feature behaves unexpectedly.'
+        };
+      }
+
+      if (process.type === 'zombie') {
+        return {
+          whyCare: 'This process has exited, but its parent has not cleared the process record. One zombie usually uses little resource; many lingering entries can point to a parent cleanup problem.',
+          recommendedAction: 'The zombie itself cannot be terminated again. Check whether its parent application is accumulating zombie entries; investigate or restart that parent only if there is a recurring problem and it is safe to do so.'
+        };
+      }
+
+      if (process.type === 'leaking') {
+        const impactByCategory = {
+          'App/Worker': 'the application and other open work',
+          Database: 'the database and applications that depend on it',
+          Container: 'the affected container workloads and other applications',
+          'Net/Web': 'the network service and applications relying on its connections',
+          Security: 'the protection this security service provides',
+          System: 'the desktop or operating-system feature this service supports'
+        };
+        const actionByCategory = {
+          'App/Worker': 'Review the application’s own activity, open workspace, extensions, tabs, or workload as relevant to its role. Save work before considering an app restart.',
+          Database: 'Review database workload, connections, and configured memory limits. Check the effect on client applications before considering a restart.',
+          Container: 'Identify the container workloads using this service and inspect their resource use before changing or restarting container services.',
+          'Net/Web': 'Review active requests, connections, and the service using this process. A restart may interrupt network activity.',
+          Security: 'Review the security service’s health and logs. Avoid stopping or disabling it while investigating.',
+          System: 'Review system logs and the desktop or OS feature using this service. Avoid terminating a core service as a first response.'
+        };
+        return {
+          whyCare: `Continued memory growth can reduce memory available to ${impactByCategory[category] || 'other work'}.`,
+          recommendedAction: `${actionByCategory[category] || 'Review the application’s workload and its own resource information.'} Confirm that memory continues to rise in later snapshots before intervening.`
+        };
+      }
+
+      if (process.type === 'orphan') {
+        return {
+          whyCare: 'Orphans are not automatically harmful, but an unexpected one can indicate that an application did not clean up its child process.',
+          recommendedAction: 'Check whether this process is expected to keep running independently and whether its resource use is changing. If it belongs to an app, close it through that app when possible; do not act on the orphan label alone.'
+        };
+      }
+
+      if (process.type === 'rogue') {
+        return {
+          whyCare: 'The rogue label is a reason to verify the process, not proof by itself that it is malicious.',
+          recommendedAction: 'Verify the executable, its source, parent, and observed behavior. Do not disable security or system services based only on this label. If you confirm it is unwanted, use the owning application or operating-system tools to address it.'
+        };
+      }
+
+      return {
+        whyCare: process.whyCare || `The daemon reports this process as ${process.type}.`,
+        recommendedAction: process.recommendedAction || 'Review the process role and current resource use before taking action.'
+      };
+    }
+
     const FILTER_CATEGORY_TYPES = {
       ZOMBIES: 'zombie',
       LEAKS: 'leaking',
@@ -205,15 +372,95 @@
       HEALTHY: 'Healthy'
     };
     const PROCESS_CATEGORIES = ['Security', 'App/Worker', 'Database', 'Container', 'Net/Web', 'System'];
+    const DEMO_PROCESS_RECORDS = [
+      {
+        id: 'ROGUE-01',
+        identityKey: 'demo:rogue:01',
+        name: 'demo-unknown-updater',
+        osName: 'demo-unknown-updater',
+        executableName: '/demo-only/demo-unknown-updater',
+        roleDescription: 'Simulated unfamiliar background program used to demonstrate the Rogue state. It does not run on the host system.',
+        category: 'App/Worker',
+        type: 'rogue',
+        cpu: 18.42,
+        mem: 126.34,
+        parent: null,
+        time: 2840,
+        bio: 'Simulated Rogue example for the dashboard demo. No executable was started and no real process was found.',
+        osStatus: 'R',
+        startTime: 0,
+        isDemo: true
+      },
+      {
+        id: 'ZOMBIE-01',
+        identityKey: 'demo:zombie:01',
+        name: 'demo-stale-worker',
+        osName: 'demo-stale-worker',
+        executableName: '/demo-only/demo-stale-worker',
+        roleDescription: 'Simulated finished worker kept as an example of a Zombie process entry. It does not run on the host system.',
+        category: 'App/Worker',
+        type: 'zombie',
+        cpu: 0,
+        mem: 0.01,
+        parent: 'DEMO ID: PARENT-01',
+        time: 1260,
+        bio: 'Simulated Zombie example for the dashboard demo. No zombie or other process was created on the host.',
+        osStatus: 'Z',
+        startTime: 0,
+        isDemo: true
+      },
+      {
+        id: 'LEAK-01',
+        identityKey: 'demo:leak:01',
+        name: 'demo-memory-worker',
+        osName: 'demo-memory-worker',
+        executableName: '/demo-only/demo-memory-worker',
+        roleDescription: 'Simulated background worker whose memory use grows over successive samples to demonstrate the Suspected Leak state. It does not run on the host system.',
+        category: 'App/Worker',
+        type: 'leaking',
+        cpu: 8.36,
+        mem: 72.5,
+        parent: null,
+        time: 1860,
+        bio: 'Simulated memory-growth example. Its memory reading rises over time in the demo; no executable or host process was created.',
+        osStatus: 'R',
+        startTime: 0,
+        isDemo: true
+      },
+      {
+        id: 'ORPHAN-01',
+        identityKey: 'demo:orphan:01',
+        name: 'demo-detached-worker',
+        osName: 'demo-detached-worker',
+        executableName: '/demo-only/demo-detached-worker',
+        roleDescription: 'Simulated background worker that remains after its parent exits, demonstrating the Orphan state. It does not run on the host system.',
+        category: 'App/Worker',
+        type: 'orphan',
+        cpu: 3.48,
+        mem: 43.2,
+        parent: 'DEMO ID: PARENT-02 (exited)',
+        time: 3380,
+        bio: 'Simulated orphan example. Its demo parent has exited, while the worker remains; no host process was created or changed.',
+        osStatus: 'S',
+        startTime: 0,
+        isDemo: true
+      }
+    ];
 
-    const PROCESS_CHART_COLORS = {
-      healthy: '#34d399',
-      zombie: '#a1e335',
-      dead: '#94a3b8',
-      leaking: '#fde68a',
-      orphan: '#c095fc',
-      rogue: '#f9a8d4'
-    };
+    function getProcessIdLabel(process) {
+      return process.isDemo ? `DEMO ID: ${process.id}` : `PID #${process.id}`;
+    }
+
+    function getProcessShortName(process) {
+      return String(process?.name || '(unknown process)')
+        .replace(/(?:\s+\([^()]*\))+\s*$/, '')
+        .trim();
+    }
+
+    function isSysSweepDaemonProcess(process) {
+      return [process.name, process.osName, process.executableName]
+        .some(value => String(value || '').toLowerCase().includes('sys-sweep-daemo'));
+    }
 
     function fromDaemonProcess(process, sampledAt) {
       const typeByClassification = {
@@ -236,46 +483,82 @@
         roleDescription: process.role_description || 'Role unknown from available process metadata.',
         category: process.category || 'App/Worker',
         type: typeByClassification[process.classification] || 'healthy',
+        isIsolated: Boolean(process.is_isolated),
         cpu: Number(process.cpu_percent || 0),
         mem: Number(process.memory_bytes || 0) / (1024 * 1024),
         parent: process.parent_pid == null ? null : `PID #${process.parent_pid}`,
         time: Math.max(0, sampledAt - startTime),
-        bio: process.classification_reason || 'No configured anomaly was detected in the available process data.',
+        bio: process.classification_reason || '',
         osStatus: process.os_status,
         startTime
       };
     }
 
-    const scatterPointLabelsPlugin = {
-      id: 'scatterPointLabels',
-      afterDatasetsDraw(chart) {
-        if (chart.config.type !== 'scatter') return;
+    function getProcessBarColors(process) {
+      const identity = String(process.identityKey || process.id);
+      const hash = [...identity].reduce((value, character) => (value * 31 + character.charCodeAt(0)) % 360, 0);
+      return {
+        cpu: `hsl(${hash}, 76%, 56%)`,
+        memory: `hsl(${hash}, 58%, 72%)`
+      };
+    }
 
-        const { ctx, chartArea } = chart;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
-        ctx.clip();
-        ctx.font = '6px "Varela Round", sans-serif';
-        ctx.fillStyle = chart.options.color;
-        ctx.textBaseline = 'bottom';
-
-        chart.data.datasets.forEach((dataset, datasetIndex) => {
-          const points = chart.getDatasetMeta(datasetIndex).data;
-          dataset.data.forEach((point, pointIndex) => {
-            const position = points[pointIndex].getProps(['x', 'y'], true);
-            const label = `${point.name} (PID #${point.id})`;
-            const maxWidth = chartArea.right - position.x - 6;
-            if (maxWidth > 12) ctx.fillText(label, position.x + 5, position.y - 4, maxWidth);
-          });
-        });
-
-        ctx.restore();
-      }
+    const PROCESS_CATEGORY_STYLES = {
+      Security: { backgroundColor: '#45151b', color: '#fca5a5', borderColor: '#b91c1c' },
+      'App/Worker': { backgroundColor: '#172554', color: '#93c5fd', borderColor: '#2563eb' },
+      Database: { backgroundColor: '#123528', color: '#86efac', borderColor: '#16a34a' },
+      Container: { backgroundColor: '#103a42', color: '#67e8f9', borderColor: '#0891b2' },
+      'Net/Web': { backgroundColor: '#3b1d4c', color: '#e9d5ff', borderColor: '#9333ea' },
+      System: { backgroundColor: '#49300f', color: '#fde68a', borderColor: '#d97706' }
     };
+
+    function getProcessCategoryStyle(category) {
+      return PROCESS_CATEGORY_STYLES[category] || PROCESS_CATEGORY_STYLES.System;
+    }
+
+    function isProtectedActionProcess(process) {
+      return ['Security', 'System'].includes(process?.category || 'App/Worker');
+    }
+
+    function getScatterColorPalette(count) {
+      const hotUsageHues = [350, 340, 0];
+      const families = [[25, 65], [200, 250], [160, 195], [270, 310], [95, 150], [330, 359], [0, 15]];
+      const colors = [];
+      for (let index = 0; index < count; index += 1) {
+        if (index < hotUsageHues.length) {
+          colors.push(`hsl(${hotUsageHues[index]}, 82%, 58%)`);
+          continue;
+        }
+        const familyIndex = (index - hotUsageHues.length) % families.length;
+        const familyLayer = Math.floor((index - hotUsageHues.length) / families.length);
+        const [start, end] = families[familyIndex];
+        const familyHueCount = end - start + 1;
+        const hue = start + (familyLayer % familyHueCount);
+        const variation = Math.floor(familyLayer / familyHueCount);
+        const saturation = Math.max(52, 82 - (variation % 5) * 6);
+        const lightness = Math.min(76, 55 + Math.floor(variation / 5) * 3);
+        colors.push(`hsl(${hue}, ${saturation}%, ${lightness}%)`);
+      }
+      return colors;
+    }
+
+    function getScatterColorMap(processes) {
+      const maxCpu = Math.max(0, ...processes.map(process => Number(process.cpu) || 0));
+      const maxMemory = Math.max(0, ...processes.map(process => Number(process.mem) || 0));
+      const usageScore = process => Math.max(
+        maxCpu > 0 ? (Number(process.cpu) || 0) / maxCpu : 0,
+        maxMemory > 0 ? (Number(process.mem) || 0) / maxMemory : 0
+      );
+      const ranked = [...processes].sort((left, right) => usageScore(right) - usageScore(left)
+        || (Number(right.cpu) || 0) - (Number(left.cpu) || 0)
+        || (Number(right.mem) || 0) - (Number(left.mem) || 0));
+      const colors = getScatterColorPalette(ranked.length);
+      return new Map(ranked.map((process, index) => [String(process.identityKey || process.id), colors[index]]));
+    }
 
     function buildProcessChartData(mode, processes) {
       if (mode === 'scatter') {
+        const scatterColors = getScatterColorMap(processes);
         return {
           datasets: Object.keys(TYPE_META).map(type => ({
             label: TYPE_META[type].label,
@@ -286,44 +569,74 @@
                 y: process.mem,
                 name: process.name,
                 id: process.id,
+                isDemo: Boolean(process.isDemo),
                 time: process.time
               })),
-            backgroundColor: PROCESS_CHART_COLORS[type],
-            borderColor: PROCESS_CHART_COLORS[type],
-            pointRadius: 2,
-            pointHoverRadius: 4
+            backgroundColor: processes
+              .filter(process => process.type === type)
+              .map(process => scatterColors.get(String(process.identityKey || process.id))),
+            borderColor: processes
+              .filter(process => process.type === type)
+              .map(process => scatterColors.get(String(process.identityKey || process.id))),
+            pointRadius: 7,
+            pointHoverRadius: 9
           })).filter(dataset => dataset.data.length > 0)
         };
       }
 
-      const processBarColors = processes.map((_, index) => {
-        const hue = index * 360 / Math.max(processes.length, 1);
-        return {
-          cpu: `hsl(${hue}, 76%, 56%)`,
-          memory: `hsl(${hue}, 58%, 72%)`
-        };
+      const maxMemoryValue = processes.reduce((maximum, process) => Math.max(maximum, process.mem), 0);
+      const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
+      const identityOf = process => process.identityKey || process.id;
+      const stableProcesses = [...processes].sort((left, right) => identityOf(left).localeCompare(identityOf(right)));
+      const rankedProcesses = [...processes].sort((left, right) => {
+        const leftUsage = Math.max(Math.min(left.cpu, 100) / 100, left.mem / maxMemory);
+        const rightUsage = Math.max(Math.min(right.cpu, 100) / 100, right.mem / maxMemory);
+        return rightUsage - leftUsage || right.cpu - left.cpu || right.mem - left.mem;
       });
-
       return {
-        labels: processes.map(process => process.name),
+        // Keep each process at a stable data index; only its category position
+        // changes when the resource ranking changes.
+        labels: rankedProcesses.map(identityOf),
         datasets: [
           {
             label: 'CPU (%)',
-            data: processes.map(process => process.cpu),
-            backgroundColor: processBarColors.map(colors => colors.cpu),
+            data: stableProcesses.map(process => ({
+              x: process.cpu,
+              y: identityOf(process),
+              identityKey: identityOf(process),
+              name: process.name,
+              id: process.id,
+              time: process.time,
+              cpu: process.cpu,
+              mem: process.mem
+            })),
+            parsing: { xAxisKey: 'x', yAxisKey: 'y' },
+            backgroundColor: stableProcesses.map(process => getProcessBarColors(process).cpu),
             borderRadius: 3,
             barThickness: 8,
             grouped: true,
-            xAxisID: 'xCpu'
+            xAxisID: 'xCpu',
+            yAxisID: 'y'
           },
           {
             label: 'Memory (MB)',
-            data: processes.map(process => process.mem),
-            backgroundColor: processBarColors.map(colors => colors.memory),
+            data: stableProcesses.map(process => ({
+              x: process.mem,
+              y: identityOf(process),
+              identityKey: identityOf(process),
+              name: process.name,
+              id: process.id,
+              time: process.time,
+              cpu: process.cpu,
+              mem: process.mem
+            })),
+            parsing: { xAxisKey: 'x', yAxisKey: 'y' },
+            backgroundColor: stableProcesses.map(process => getProcessBarColors(process).memory),
             borderRadius: 3,
             barThickness: 8,
             grouped: true,
-            xAxisID: 'xMemory'
+            xAxisID: 'xMemory',
+            yAxisID: 'y'
           }
         ]
       };
@@ -335,7 +648,7 @@
       const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
       const axisFont = {
         family: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-        size: 7
+        size: 12
       };
       const axisStyle = {
         ticks: { color: textColor, font: axisFont },
@@ -345,11 +658,11 @@
       return {
         responsive: true,
         maintainAspectRatio: false,
-        animation: { duration: 500, easing: 'easeOutQuart' },
+        animation: { duration: 0 },
         animations: mode === 'grouped_bar'
           ? {
               x: { duration: 500, easing: 'easeOutQuart' },
-              backgroundColor: { from: 'rgba(0, 0, 0, 0)', duration: 500, easing: 'easeOutQuart' }
+              y: { duration: 500, easing: 'easeOutQuart' }
             }
           : {},
         color: textColor,
@@ -367,32 +680,67 @@
             labels: { color: textColor, boxWidth: 7, boxHeight: 7, padding: 6, font: { size: 7 } }
           },
           tooltip: {
+            enabled: mode !== 'scatter',
+            external: mode === 'scatter' ? ({ chart, tooltip }) => {
+              const parent = chart.canvas.parentElement;
+              if (!parent) return;
+              let tooltipElement = parent.querySelector('.process-chart-scatter-tooltip');
+              if (!tooltipElement) {
+                tooltipElement = document.createElement('div');
+                tooltipElement.className = 'process-chart-bar-tooltip process-chart-scatter-tooltip';
+                tooltipElement.setAttribute('role', 'tooltip');
+                parent.appendChild(tooltipElement);
+              }
+              if (!tooltip || tooltip.opacity === 0) {
+                tooltipElement.style.display = 'none';
+                return;
+              }
+
+              tooltipElement.replaceChildren();
+              const titleLines = tooltip.title || [];
+              titleLines.forEach((line, index) => {
+                const lineElement = document.createElement(index === 0 ? 'strong' : 'span');
+                lineElement.textContent = line;
+                tooltipElement.appendChild(lineElement);
+              });
+              (tooltip.body || []).flatMap(body => body.lines || []).forEach(line => {
+                const lineElement = document.createElement('span');
+                lineElement.textContent = line;
+                tooltipElement.appendChild(lineElement);
+              });
+
+              tooltipElement.style.display = 'flex';
+              const left = chart.canvas.offsetLeft + tooltip.caretX + 12;
+              const top = chart.canvas.offsetTop + tooltip.caretY + 12;
+              tooltipElement.style.left = `${Math.max(8, Math.min(left, parent.clientWidth - tooltipElement.offsetWidth - 8))}px`;
+              tooltipElement.style.top = `${Math.max(8, Math.min(top, parent.clientHeight - tooltipElement.offsetHeight - 8))}px`;
+            } : undefined,
             displayColors: false,
             position: 'nearest',
             animation: { duration: 0 },
             callbacks: {
               title(items) {
-                if (mode === 'scatter' && items.length) {
-                  const point = items[0].raw;
-                  return [`${point.name} (PID #${point.id})`, `Graveyard time: ${formatProcessDuration(point.time)}`];
+                const point = items[0]?.raw;
+                if (mode === 'scatter') {
+                  return point
+                    ? [point.name, point.isDemo ? `DEMO ID: ${point.id}` : `PID #${point.id}`]
+                    : '';
                 }
-                const process = processes[items[0]?.dataIndex];
-                return process
-                  ? [process.name, formatProcessDuration(process.time)]
+                return point
+                  ? [point.name, formatProcessDuration(point.time)]
                   : '';
               },
               label(context) {
                 if (mode === 'scatter') return `CPU: ${context.raw.x.toFixed(2)}% · Memory: ${context.raw.y.toFixed(2)} MB`;
-                const process = processes[context.dataIndex];
-                return process ? `(PID #${process.id})` : '';
+                return context.raw ? `(PID #${context.raw.id})` : '';
               },
               labelTextColor() {
                 return mode === 'grouped_bar' ? '#c095fc' : textColor;
               },
               afterLabel(context) {
                 if (mode !== 'grouped_bar') return '';
-                const process = processes[context.dataIndex];
-                return process ? `CPU: ${process.cpu.toFixed(2)}% | MEM: ${process.mem.toFixed(2)}MB` : '';
+                const point = context.raw;
+                return point ? `CPU: ${point.cpu.toFixed(2)}% | MEM: ${point.mem.toFixed(2)}MB` : '';
               }
             }
           }
@@ -461,6 +809,8 @@
     };
     const AMBIENT_MUSIC_SRC = 'assets/audio/music/lilliben-baby-ghosts-creepy-lullaby-ambience-365138.mp3';
     const DEAD_PROCESS_MUSIC_SRC = 'assets/audio/music/kitsunemusic-brahmx27s-lullaby-music-box-wet-170272.mp3';
+    const DIGITAL_TAP_SOUND_SRC = 'assets/audio/sounds/soundshelfstudio-ui-tap-digital-513025.mp3';
+    const SOFT_TAP_SOUND_SRC = 'assets/audio/sounds/vadim_makes_sound-soft-app-button-tap-sound-5-547873.mp3';
 
     function ProcessAvatar({ type, isDead = false, className = 'process-avatar-image' }) {
       const sources = isDead ? TOMBSTONE_AVATAR_SOURCES : PROCESS_AVATAR_SOURCES;
@@ -477,19 +827,43 @@
       );
     }
 
+    function removeAutoConnectParameter() {
+      const cleanUrl = new URL(window.location.href);
+      if (!cleanUrl.searchParams.has('connect')) return;
+      cleanUrl.searchParams.delete('connect');
+      window.history.replaceState(window.history.state, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+
+    function viewportMeetsMinimum() {
+      const width = window.visualViewport?.width || window.innerWidth;
+      const height = window.visualViewport?.height || window.innerHeight;
+      return width >= 1024 && height >= 658 && width > height && width / height >= 14 / 9;
+    }
+
     function App() {
-      const [showSplash, setShowSplash] = useState(true);
-      const [splashTimer, setSplashTimer] = useState(5);
+      const shouldAutoConnect = new URLSearchParams(window.location.search).get('connect') === '1';
+      const [viewportMeetsMinimumSize, setViewportMeetsMinimumSize] = useState(viewportMeetsMinimum);
+      const [showStartupSplash, setShowStartupSplash] = useState(!shouldAutoConnect);
+      const [startupCountdown, setStartupCountdown] = useState(5);
 
       const [processes, setProcesses] = useState(INITIAL_PROCESSES);
+      const [demoMode, setDemoMode] = useState(false);
+      const [demoProcesses, setDemoProcesses] = useState(DEMO_PROCESS_RECORDS);
+      const [demoMetricTick, setDemoMetricTick] = useState(0);
       const [leavingProcesses, setLeavingProcesses] = useState([]);
       const [leavingProcessKeys, setLeavingProcessKeys] = useState([]);
       const [connectionStatus, setConnectionStatus] = useState('disconnected');
-      const [connectionEnabled, setConnectionEnabled] = useState(() => new URLSearchParams(window.location.search).get('connect') === '1');
+      const [connectionEnabled, setConnectionEnabled] = useState(shouldAutoConnect);
+      const [hostOs, setHostOs] = useState(null);
       const [snapshotSummary, setSnapshotSummary] = useState({ total_visible: 0, kernel_tasks: 0, healthy: 0, zombie: 0, orphan: 0, suspected_leak: 0, rogue: 0 });
       const [snapshotWarning, setSnapshotWarning] = useState('');
       const [selectedProcess, setSelectedProcess] = useState(null);
       const [showKillConfirmation, setShowKillConfirmation] = useState(false);
+      const [killAllConfirmationProcesses, setKillAllConfirmationProcesses] = useState(null);
+      const [showRepairConfirmation, setShowRepairConfirmation] = useState(false);
+      const [showIsolationConfirmation, setShowIsolationConfirmation] = useState(false);
+      const [showDemoAuthorization, setShowDemoAuthorization] = useState(false);
+      const [demoAuthorizationValue, setDemoAuthorizationValue] = useState('');
       const [filterCategories, setFilterCategories] = useState(['ALL']);
       const [processCategoryFilters, setProcessCategoryFilters] = useState([]);
       const [searchQuery, setSearchQuery] = useState('');
@@ -498,7 +872,9 @@
       const [isChartScrolling, setIsChartScrolling] = useState(false);
       const [chartMode, setChartMode] = useState('grouped_bar');
       const [chartLoadError, setChartLoadError] = useState('');
+      const [barTooltip, setBarTooltip] = useState(null);
       const [hasReceivedSnapshot, setHasReceivedSnapshot] = useState(false);
+      const [showInitialChartReveal, setShowInitialChartReveal] = useState(false);
       const [isDarkMode, setIsDarkMode] = useState(true);
       const [isAudioOn, setIsAudioOn] = useState(true);
       const [epitaphsHeight, setEpitaphsHeight] = useState(null);
@@ -506,6 +882,7 @@
       const isDeadProcessPopupOpen = selectedProcess?.type === 'dead';
       const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
       const eventSourceRef = useRef(null);
+      const daemonProbeRef = useRef(null);
       const lastSampleAtRef = useRef(null);
       const lastUiUpdateAtRef = useRef(0);
       const hasConnectedRef = useRef(false);
@@ -523,6 +900,8 @@
       const processChartRef = useRef(null);
       const processScrollTimeoutRef = useRef(null);
       const chartScrollTimeoutRef = useRef(null);
+      const chartRevealTimerRef = useRef(null);
+      const initialChartRevealPlayedRef = useRef(false);
       const epitaphsSectionRef = useRef(null);
       const epitaphsConsoleRef = useRef(null);
       const epitaphsMinimumHeightRef = useRef(null);
@@ -531,6 +910,40 @@
         '[SYSTEM READY] Read-only monitor ready. Press CONNECT to stream live process data.'
       ]);
       searchQueryRef.current = searchQuery;
+
+      const playTapSound = (source) => {
+        try {
+          const sound = new Audio(source);
+          sound.volume = 0.65;
+          const playback = sound.play();
+          playback?.catch(() => {});
+        } catch (error) {}
+      };
+
+      useEffect(() => {
+        const updateViewportConstraint = () => setViewportMeetsMinimumSize(viewportMeetsMinimum());
+        window.addEventListener('resize', updateViewportConstraint);
+        window.visualViewport?.addEventListener('resize', updateViewportConstraint);
+        return () => {
+          window.removeEventListener('resize', updateViewportConstraint);
+          window.visualViewport?.removeEventListener('resize', updateViewportConstraint);
+        };
+      }, []);
+
+      useEffect(() => {
+        if (!showStartupSplash) return undefined;
+        if (startupCountdown <= 0) {
+          setShowStartupSplash(false);
+          return undefined;
+        }
+        const timer = setTimeout(() => setStartupCountdown(current => current - 1), 1000);
+        return () => clearTimeout(timer);
+      }, [showStartupSplash, startupCountdown]);
+
+      useEffect(() => {
+        if (!shouldAutoConnect) return;
+        removeAutoConnectParameter();
+      }, []);
 
       const getEpitaphsMinimumHeight = () => {
         const section = epitaphsSectionRef.current;
@@ -592,8 +1005,12 @@
 
       const clearLiveProcessData = () => {
         setProcesses([]);
+        setHostOs(null);
         setSnapshotSummary({ total_visible: 0, kernel_tasks: 0, healthy: 0, zombie: 0, orphan: 0, suspected_leak: 0, rogue: 0 });
         setHasReceivedSnapshot(false);
+        setShowInitialChartReveal(false);
+        initialChartRevealPlayedRef.current = false;
+        clearTimeout(chartRevealTimerRef.current);
         healthyCardIdentityRef.current = [];
         cardOrderIdentityRef.current = [];
         lastSampleAtRef.current = null;
@@ -603,7 +1020,13 @@
           try {
             const payload = JSON.parse(event.data);
             setConnectionStatus('connected');
+            setHostOs(payload.host_os || null);
             setHasReceivedSnapshot(true);
+            if (!initialChartRevealPlayedRef.current) {
+              initialChartRevealPlayedRef.current = true;
+              setShowInitialChartReveal(true);
+              chartRevealTimerRef.current = setTimeout(() => setShowInitialChartReveal(false), 550);
+            }
             lastSampleAtRef.current = payload.sampled_at_unix_secs || null;
             samplingErrorLoggedRef.current = false;
             staleLoggedRef.current = false;
@@ -626,23 +1049,47 @@
       };
 
       const connectToDaemon = () => {
-        if (eventSourceRef.current) return;
+        if (eventSourceRef.current || daemonProbeRef.current) return;
         const isDaemonOrigin = window.location.port === '8765'
           && ['127.0.0.1', 'localhost'].includes(window.location.hostname);
         if (!isDaemonOrigin) {
           setConnectionStatus('connecting');
           setSnapshotWarning('Locating the local Sys Sweep daemon.');
-          addLog('[CONNECT] Locating the local daemon and opening its dashboard.');
           const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 2500);
-          fetch('http://127.0.0.1:8765/', { mode: 'no-cors', cache: 'no-store', signal: controller.signal })
+          daemonProbeRef.current = controller;
+          const timeout = setTimeout(() => controller.abort('timeout'), 2500);
+          fetch('http://127.0.0.1:8765/', {
+            mode: 'no-cors',
+            cache: 'no-store',
+            signal: controller.signal,
+            targetAddressSpace: 'loopback'
+          })
             .then(() => window.location.assign('http://127.0.0.1:8765/?connect=1'))
-            .catch(() => {
+            .catch(async () => {
+              if (controller.signal.aborted && controller.signal.reason !== 'timeout') return;
+              let loopbackPermission = 'unknown';
+              try {
+                const permission = await navigator.permissions?.query({ name: 'loopback-network' });
+                loopbackPermission = permission?.state || 'unknown';
+              } catch (error) {
+                // Older browsers do not expose the Loopback Network permission.
+              }
+              const connectionProblem = loopbackPermission === 'denied'
+                ? 'This browser has blocked local daemon access. Allow Loopback network access for this page in browser site settings.'
+                : controller.signal.aborted
+                  ? 'The local Sys Sweep daemon did not respond.'
+                  : 'The local Sys Sweep daemon could not be reached.';
+              const nextStep = loopbackPermission === 'denied'
+                ? 'Then retry CONNECT.'
+                : 'If a local-network permission prompt appears, allow it and retry CONNECT.';
               setConnectionStatus('disconnected');
-              setSnapshotWarning('The local daemon is not running. Start Sys Sweep from its app launcher, then click CONNECT again.');
-              addLog('[CONNECTION ERROR] The local daemon is not running. Start Sys Sweep from its app launcher, then retry.');
+              setSnapshotWarning(`${connectionProblem} ${nextStep}`);
+              addLog(`[CONNECTION ERROR] ${connectionProblem} ${nextStep}`);
             })
-            .finally(() => clearTimeout(timeout));
+            .finally(() => {
+              clearTimeout(timeout);
+              if (daemonProbeRef.current === controller) daemonProbeRef.current = null;
+            });
           return;
         }
         setConnectionEnabled(true);
@@ -685,11 +1132,12 @@
             setConnectionStatus('connecting');
             if (!connectionFailureLoggedRef.current) {
               if (hasConnectedRef.current) addLog('[CONNECTION] Stream interrupted; waiting for the daemon to reconnect.');
-              else addLog('[CONNECTION] Could not reach the local daemon. Use the Sys Sweep launcher and retry.');
+              else addLog('[CONNECTION] Could not reach the local Sys Sweep daemon. Open Sys Sweep and try CONNECT again.');
               connectionFailureLoggedRef.current = true;
             }
           } else {
             setConnectionStatus('disconnected');
+            setConnectionEnabled(false);
           }
         };
         return () => {
@@ -699,6 +1147,9 @@
       }, [connectionEnabled, filterCategories, processCategoryFilters]);
 
       const disconnectFromDaemon = () => {
+        removeAutoConnectParameter();
+        daemonProbeRef.current?.abort();
+        daemonProbeRef.current = null;
         eventSourceRef.current?.close();
         eventSourceRef.current = null;
         setConnectionEnabled(false);
@@ -710,7 +1161,23 @@
         addLog('[DISCONNECT] Live dashboard connection closed. The daemon process is still running.');
       };
 
-      useEffect(() => () => eventSourceRef.current?.close(), []);
+      useEffect(() => {
+        if (connectionEnabled && connectionStatus !== 'disconnected') return;
+        clearLiveProcessData();
+        setDemoMode(false);
+        setDemoProcesses(DEMO_PROCESS_RECORDS);
+        setSelectedProcess(null);
+        setShowKillConfirmation(false);
+        setKillAllConfirmationProcesses(null);
+        setShowRepairConfirmation(false);
+        setShowIsolationConfirmation(false);
+      }, [connectionEnabled, connectionStatus]);
+
+      useEffect(() => () => {
+        daemonProbeRef.current?.abort();
+        eventSourceRef.current?.close();
+        clearTimeout(chartRevealTimerRef.current);
+      }, []);
 
       useEffect(() => {
         if (!searchQuery.trim() || !connectionEnabled) return;
@@ -723,7 +1190,13 @@
             if (!response.ok) throw new Error(`Snapshot request failed (${response.status})`);
             const payload = await response.json();
             setSnapshotSummary(payload.counts || {});
+            setHostOs(payload.host_os || null);
             setHasReceivedSnapshot(true);
+            if (!initialChartRevealPlayedRef.current) {
+              initialChartRevealPlayedRef.current = true;
+              setShowInitialChartReveal(true);
+              chartRevealTimerRef.current = setTimeout(() => setShowInitialChartReveal(false), 550);
+            }
             lastSampleAtRef.current = payload.sampled_at_unix_secs || null;
             lastUiUpdateAtRef.current = Date.now();
             const warnings = (payload.warnings || []).join(' ');
@@ -735,6 +1208,7 @@
           } catch (error) {
             if (error.name !== 'AbortError') {
               setConnectionStatus('disconnected');
+              setConnectionEnabled(false);
               setSnapshotWarning('Search could not reach the local daemon.');
               addLog('[SEARCH ERROR] Search could not reach the local daemon.');
             }
@@ -789,6 +1263,7 @@
         if (!targetAudio.dataset.sysSweepStarted) {
           try { targetAudio.currentTime = 0; } catch (error) {}
         }
+        targetAudio.muted = false;
         targetAudio.volume = 0;
         const playback = targetAudio.play();
         playback.then(() => {
@@ -802,6 +1277,7 @@
       };
 
       const handleAudioToggle = () => {
+        playTapSound(SOFT_TAP_SOUND_SRC);
         if (!isAudioOn || audioPlaybackBlocked) {
           setIsAudioOn(true);
           startAudioFromUserGesture();
@@ -881,13 +1357,17 @@
           if (!targetAudio.dataset.sysSweepStarted) {
             try { targetAudio.currentTime = 0; } catch (error) {}
           }
-          if (targetAudio.paused) targetAudio.volume = 0;
+          // Start inaudibly so browsers that allow muted autoplay can begin playback,
+          // then unmute and fade in after the play request succeeds.
+          targetAudio.muted = true;
+          targetAudio.volume = 0;
 
           const playback = targetAudio.play();
           playback.then(() => {
             if (isCancelled || attempt !== playbackAttempt) return;
             removeRetryHandlers();
             targetAudio.dataset.sysSweepStarted = 'true';
+            targetAudio.muted = false;
             setAudioPlaybackBlocked(false);
             animateVolume(targetAudio, 1);
           }).catch((error) => {
@@ -939,15 +1419,7 @@
       }, [isAudioOn, isDeadProcessPopupOpen]);
 
       useEffect(() => {
-        if (splashTimer > 0) {
-          const timer = setTimeout(() => setSplashTimer(splashTimer - 1), 1000);
-          return () => clearTimeout(timer);
-        } else {
-          setShowSplash(false);
-        }
-      }, [splashTimer]);
-
-      useEffect(() => {
+        if (chartMode !== 'scatter') return;
         if (!processChartCanvasRef.current) return;
         if (!window.Chart) {
           setChartLoadError('Chart.js could not be loaded. Check your connection and reload the dashboard.');
@@ -955,10 +1427,9 @@
         }
 
         processChartRef.current = new window.Chart(processChartCanvasRef.current, {
-          type: 'bar',
+          type: 'scatter',
           data: { labels: [], datasets: [] },
-          options: buildProcessChartOptions('grouped_bar', [], isDarkMode),
-          plugins: [scatterPointLabelsPlugin]
+          options: buildProcessChartOptions('scatter', [], isDarkMode)
         });
         setChartLoadError('');
 
@@ -966,7 +1437,7 @@
           processChartRef.current?.destroy();
           processChartRef.current = null;
         };
-      }, []);
+      }, [chartMode, connectionEnabled, connectionStatus]);
 
       const activeCount = snapshotSummary.total_visible ?? 0;
       const kernelTaskCount = snapshotSummary.kernel_tasks ?? 0;
@@ -976,6 +1447,8 @@
       const rogueCount = snapshotSummary.rogue ?? 0;
       const healthyCount = snapshotSummary.healthy ?? 0;
       const healthScore = activeCount > 0 ? Math.round((healthyCount / activeCount) * 100) : null;
+      const isMonitoring = connectionEnabled && ['connected', 'stale'].includes(connectionStatus);
+      const selectedIsolationSupported = selectedProcess?.isDemo || hostOs === 'linux';
 
       const getHealthColor = (value) => {
         if (value <= 30) return { textClass: 'text-[#e18e8e]', fillColor: '#e18e8e' };
@@ -999,14 +1472,55 @@
         setLogs(prev => [...prev, `[${time}] ${text}`].slice(-30));
       };
 
+      const handleDemoModeToggle = () => {
+        if (demoMode) {
+          if (selectedProcess?.isDemo) setSelectedProcess(null);
+          setShowKillConfirmation(false);
+          setKillAllConfirmationProcesses(null);
+          setShowRepairConfirmation(false);
+          addLog('[DEMO] Simulated process examples removed. No host processes were changed.');
+        } else {
+          setDemoMetricTick(0);
+          setDemoProcesses(DEMO_PROCESS_RECORDS);
+          addLog('[DEMO] Simulated Rogue, Zombie, Leak, and Orphan examples added. No host processes were created or changed.');
+        }
+        setDemoMode(!demoMode);
+      };
+
       const handleRepair = (proc) => {
+        setShowRepairConfirmation(false);
         playTone(520, 0.2);
+        if (proc.isDemo) {
+          const identity = proc.identityKey || proc.id;
+          if (proc.type === 'zombie') {
+            setDemoProcesses(prev => prev.filter(process => (process.identityKey || process.id) !== identity));
+            addLog(`[SIMULATED] [REPAIR & PATCH] The simulated parent cleanup cleared stale zombie entry ${getProcessIdLabel(proc)} (${proc.name}). It was removed from the dashboard without entering the Crypt; no host process was changed.`);
+          } else {
+            healthyCardIdentityRef.current = [identity, ...healthyCardIdentityRef.current.filter(cardIdentity => cardIdentity !== identity)].slice(0, MAX_HEALTHY_CARDS);
+            setFilterCategories(['ALL']);
+            setDemoProcesses(prev => prev.map(process => (process.identityKey || process.id) === identity
+              ? {
+                  ...process,
+                  type: 'healthy',
+                  cpu: 1.24,
+                  mem: 64.8,
+                  isPatched: true,
+                  roleDescription: 'Simulated background updater after a successful demo repair and patch.',
+                  bio: 'The demo repair restored normal activity and reduced resource use. This simulated process remains on the dashboard as healthy; no host process or software was changed.',
+                  osStatus: 'S'
+                }
+              : process));
+            addLog(`[SIMULATED] [REPAIR & PATCH] ${getProcessIdLabel(proc)} (${proc.name}) restored to a healthy demo state with lower CPU and memory use. No host process or software was changed.`);
+          }
+          setSelectedProcess(null);
+          return;
+        }
         setProcesses(prev => reapProcess(prev, proc.identityKey || proc.id, 'Repair & Patch was simulated; the host process was not changed.'));
         addLog(`[SIMULATED] [REPAIR & PATCH] PID #${proc.id} (${proc.name}) moved to the Crypt in the demo. No patch was created.`);
         setSelectedProcess(null);
       };
 
-      const waitForTermination = async (proc) => {
+      const waitForTermination = async (proc, epitaph = 'The process exited after Sys Sweep sent the termination signal.') => {
         const identity = proc.identityKey || proc.id;
         for (let attempt = 0; attempt < 30; attempt += 1) {
           await new Promise(resolve => setTimeout(resolve, 1000));
@@ -1020,7 +1534,7 @@
               && process.classification !== 'zombie'
             );
             if (!sameProcessRemains) {
-              setProcesses(previous => reapProcess(previous, identity, 'The process exited after Sys Sweep sent the termination signal.', proc));
+              setProcesses(previous => reapProcess(previous, identity, epitaph, proc));
               addLog(`[KILL CONFIRMED] PID #${proc.id} - ${proc.name} exited.`);
               return;
             }
@@ -1035,8 +1549,19 @@
         addLog(`[KILL PENDING] PID #${proc.id} - ${proc.name} has not exited yet. It remains in the live process list.`);
       };
 
-      const handleKill = async (proc) => {
+      const handleKill = async (proc, options = {}) => {
         const identity = proc.identityKey || proc.id;
+        const epitaph = options.groupEpitaph || 'The process exited after Sys Sweep sent the termination signal.';
+        if (proc.isDemo) {
+          playTone(220, 0.25);
+          const demoEpitaph = options.isKillAll
+            ? `You simulated terminating all related ${getProcessApplicationLabel(proc)} processes. No host process was terminated.`
+            : 'Demo kill simulated; the example was moved to the Crypt. No host process was terminated.';
+          setDemoProcesses(previous => reapProcess(previous, identity, demoEpitaph, proc));
+          addLog(`[SIMULATED] [KILL] ${getProcessIdLabel(proc)} (${proc.name}) moved to the Crypt. No host process was terminated.`);
+          setSelectedProcess(null);
+          return true;
+        }
         try {
           const params = new URLSearchParams({
             pid: String(proc.id),
@@ -1053,9 +1578,9 @@
               ? { ...process, terminationPending: true }
               : process));
             addLog(`[KILL REQUESTED] PID #${proc.id} - ${proc.name}. Waiting for the operating system to confirm exit.`);
-            void waitForTermination(proc);
+            void waitForTermination(proc, epitaph);
           } else {
-            setProcesses(previous => reapProcess(previous, identity, payload.message || 'The process exited after a termination request.', proc));
+            setProcesses(previous => reapProcess(previous, identity, epitaph, proc));
             addLog(`[KILL CONFIRMED] PID #${proc.id} - ${proc.name}. ${payload.message || 'The process exited.'}`);
             if (payload.status === 'daemon_stopping') {
               eventSourceRef.current?.close();
@@ -1065,16 +1590,75 @@
               setSnapshotWarning('The Sys Sweep daemon stopped because its process was terminated.');
             }
           }
+          return true;
         } catch (error) {
-          addLog(`[KILL FAILED] PID #${proc.id} (${proc.name}): ${error.message}`);
+          const processAlreadyGone = /already exited|already stopped|now belongs to a different process/i.test(error.message);
+          if (!options.isKillAll) addLog(`[KILL FAILED] PID #${proc.id} (${proc.name}): ${error.message}`);
+          if (options.isKillAll && processAlreadyGone) {
+            setProcesses(previous => reapProcess(previous, identity, epitaph, proc));
+          }
           setSnapshotWarning(error.message);
+          setShowKillConfirmation(false);
+          setKillAllConfirmationProcesses(null);
+          setSelectedProcess(null);
+          return Boolean(options.isKillAll && processAlreadyGone);
         }
       };
 
-      const handleIsolate = (proc) => {
-        playTone(440, 0.15);
-        addLog(`[SIMULATED] [ISOLATE] PID #${proc.id} (${proc.name}) recorded in the demo. No sandbox was created.`);
+      const handleKillAllRelated = async (relatedProcesses) => {
+        setKillAllConfirmationProcesses(null);
+        const appLabel = getProcessApplicationLabel(relatedProcesses[0]);
+        const groupEpitaph = `You terminated all related ${appLabel} processes.`;
+        const failedProcesses = [];
+        for (const process of relatedProcesses) {
+          const succeeded = await handleKill(process, { isKillAll: true, groupEpitaph });
+          if (!succeeded) failedProcesses.push(process);
+        }
+        if (failedProcesses.length) {
+          addLog(`[KILL ALL INCOMPLETE] Termination could not be requested for ${failedProcesses.length} related ${appLabel} process${failedProcesses.length === 1 ? '' : 'es'}.`);
+        }
         setSelectedProcess(null);
+      };
+
+      const handleIsolate = async (proc) => {
+        playTone(440, 0.15);
+        if (proc.isDemo) {
+          const identity = proc.identityKey || proc.id;
+          const nextIsolatedState = !proc.isIsolated;
+          setDemoProcesses(previous => previous.map(process => (process.identityKey || process.id) === identity
+            ? { ...process, isIsolated: nextIsolatedState }
+            : process));
+          addLog(nextIsolatedState
+            ? `[SIMULATED] [ISOLATE] ${getProcessIdLabel(proc)} (${proc.name}) network access blocked in the demo. CPU and memory are unchanged; no sandbox or host process was changed.`
+            : `[SIMULATED] [ISOLATE] Network access restored for ${getProcessIdLabel(proc)} (${proc.name}) in the demo. No host process was changed.`);
+          setSelectedProcess(null);
+          return;
+        }
+        const identity = proc.identityKey || proc.id;
+        const endpoint = proc.isIsolated ? 'release-isolation' : 'isolate';
+        try {
+          const params = new URLSearchParams({
+            pid: String(proc.id),
+            start_time_unix_secs: String(proc.startTime)
+          });
+          const response = await fetch(`/api/v1/processes/${endpoint}?${params}`, { method: 'POST' });
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.error?.message || 'The system manager could not change this process network policy.');
+
+          const isIsolated = endpoint === 'isolate';
+          setProcesses(previous => previous.map(process => (process.identityKey || process.id) === identity
+            ? { ...process, isIsolated }
+            : process));
+          setSelectedProcess(previous => previous && (previous.identityKey || previous.id) === identity
+            ? { ...previous, isIsolated }
+            : previous);
+          addLog(`[${isIsolated ? 'ISOLATION CONFIRMED' : 'ISOLATION RELEASED'}] PID #${proc.id} (${proc.name}): ${payload.message}`);
+        } catch (error) {
+          addLog(`[ISOLATION FAILED] PID #${proc.id} (${proc.name}): ${error.message}`);
+          setSnapshotWarning(error.message);
+          setShowIsolationConfirmation(false);
+          setSelectedProcess(null);
+        }
       };
 
       const toggleFilterCategory = (category) => {
@@ -1124,33 +1708,62 @@
       }, [logs]);
 
       useEffect(() => {
-        const chart = processChartRef.current;
-        if (!chart) return;
+        if (!demoMode) return undefined;
+        const timer = setInterval(() => setDemoMetricTick(tick => tick + 1), 1000);
+        return () => clearInterval(timer);
+      }, [demoMode]);
 
-        chart.config.type = chartMode === 'scatter' ? 'scatter' : 'bar';
+      useEffect(() => {
+        if (!demoMode || demoMetricTick === 0) return;
+        setDemoProcesses(previous => previous.map((process, index) => {
+          if (process.type === 'dead') return process;
+          const phase = demoMetricTick * 0.85 + index * 1.7;
+          const cpuBase = process.type === 'zombie'
+            ? 0
+            : (process.isPatched ? 1.24 : (process.type === 'leaking' ? 8.36 : (process.type === 'orphan' ? 3.48 : 18.42)));
+          const memoryBase = process.type === 'zombie'
+            ? 0.03
+            : (process.isPatched
+              ? 64.8
+              : (process.type === 'leaking' ? 72.5 + demoMetricTick * 0.18 : (process.type === 'orphan' ? 43.2 : 126.34)));
+          const cpu = cpuBase === 0 ? 0 : Math.max(0.1, cpuBase + Math.sin(phase) * cpuBase * 0.18);
+          const memoryVariation = process.type === 'leaking' ? 4.35 : Math.max(0.02, memoryBase * 0.12);
+          const memory = Math.max(0.01, memoryBase + Math.cos(phase * 0.7) * memoryVariation);
+          return { ...process, cpu, mem: memory, time: process.time + 1 };
+        }));
+      }, [demoMode, demoMetricTick]);
+
+      useEffect(() => {
+        const chart = processChartRef.current;
+        if (!chart || chartMode !== 'scatter') return;
         chart.data = buildProcessChartData(chartMode, activeProcesses);
         chart.options = buildProcessChartOptions(chartMode, activeProcesses, isDarkMode);
-        chart.update();
-      }, [processes, filterCategories, processCategoryFilters, searchQuery, chartMode, isDarkMode]);
+        chart.update('none');
+      }, [processes, demoProcesses, demoMode, filterCategories, processCategoryFilters, searchQuery, chartMode, isDarkMode]);
 
       // Filter non-dead processes and sort dynamically by CPU (Highest to Lowest)
-      const filteredProcessCandidates = processes
+      const dashboardProcessRecords = demoMode ? [...processes, ...demoProcesses] : processes;
+      const filteredProcessCandidates = dashboardProcessRecords
         .filter(p => p.type !== 'dead')
         .filter(p => filterCategories.includes('ALL') || filterCategories.some(category => FILTER_CATEGORY_TYPES[category] === p.type))
         .filter(p => processCategoryFilters.length === 0 || processCategoryFilters.includes(p.category || 'App/Worker'))
         .filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.osName.toLowerCase().includes(searchQuery.toLowerCase()) || p.executableName.toLowerCase().includes(searchQuery.toLowerCase()) || p.id.includes(searchQuery))
         .sort((a, b) => b.cpu - a.cpu);
-      const healthyProcessCandidates = filteredProcessCandidates.filter(process => process.type === 'healthy');
+      const healthyProcessCandidates = filteredProcessCandidates.filter(process => !process.isDemo && process.type === 'healthy');
       const healthyCandidatesByIdentity = new Map(healthyProcessCandidates.map(process => [process.identityKey || process.id, process]));
       const healthyCardIdentities = healthyCardIdentityRef.current.filter(identity => healthyCandidatesByIdentity.has(identity));
       for (const process of healthyProcessCandidates) {
         const identity = process.identityKey || process.id;
-        if (healthyCardIdentities.length >= 6) break;
+        if (healthyCardIdentities.length >= MAX_HEALTHY_CARDS) break;
         if (!healthyCardIdentities.includes(identity)) healthyCardIdentities.push(identity);
       }
       healthyCardIdentityRef.current = healthyCardIdentities;
-      const activeProcesses = filteredProcessCandidates
-        .filter(process => process.type !== 'healthy' || healthyCardIdentities.includes(process.identityKey || process.id));
+      const demoCardProcesses = demoMode ? filteredProcessCandidates.filter(process => process.isDemo) : [];
+      const activeProcesses = [
+        ...demoCardProcesses,
+        ...filteredProcessCandidates.filter(process => !process.isDemo && (process.type !== 'healthy'
+          || healthyCardIdentities.includes(process.identityKey || process.id)))
+      ];
       const activeProcessByIdentity = new Map(activeProcesses.map(process => [process.identityKey || process.id, process]));
       const activeCardIdentities = cardOrderIdentityRef.current.filter(identity => activeProcessByIdentity.has(identity));
       for (const process of activeProcesses) {
@@ -1158,7 +1771,12 @@
         if (!activeCardIdentities.includes(identity)) activeCardIdentities.push(identity);
       }
       cardOrderIdentityRef.current = activeCardIdentities;
-      const activeCardProcesses = activeCardIdentities.map(identity => activeProcessByIdentity.get(identity));
+      const activeCardProcesses = [
+        ...demoCardProcesses,
+        ...groupAndSortProcesses(activeCardIdentities
+          .map(identity => activeProcessByIdentity.get(identity))
+          .filter(process => process && !process.isDemo))
+      ];
       useLayoutEffect(() => {
         const current = new Map(activeProcesses.map(process => [process.identityKey || process.id, process]));
         const previous = activeProcessPresenceRef.current;
@@ -1204,6 +1822,13 @@
       ];
       const isAllFilterSelected = filterCategories.includes('ALL') && processCategoryFilters.length === 0;
       const chartMemoryMax = Math.max(100, Math.ceil(activeProcesses.reduce((maximum, process) => Math.max(maximum, process.mem), 0) / 50) * 50);
+      const chartRankedProcesses = [...activeProcesses].sort((left, right) => {
+        const leftUsage = Math.max(Math.min(left.cpu, 100) / 100, left.mem / chartMemoryMax);
+        const rightUsage = Math.max(Math.min(right.cpu, 100) / 100, right.mem / chartMemoryMax);
+        return rightUsage - leftUsage || right.cpu - left.cpu || right.mem - left.mem;
+      });
+      const highestCpuProcess = [...activeProcesses].sort((left, right) => right.cpu - left.cpu || right.mem - left.mem)[0] || null;
+      const highestMemoryProcess = [...activeProcesses].sort((left, right) => right.mem - left.mem || right.cpu - left.cpu)[0] || null;
       const rawMemoryTickStep = chartMemoryMax / 5;
       const memoryTickMagnitude = 10 ** Math.floor(Math.log10(rawMemoryTickStep));
       const memoryTickFraction = rawMemoryTickStep / memoryTickMagnitude;
@@ -1218,56 +1843,69 @@
         : 292;
 
       // Dead processes resting in the Crypt column
-      const deadProcesses = processes
+      const deadProcesses = [...processes, ...(demoMode ? demoProcesses : [])]
         .filter(p => p.type === 'dead')
         .sort((a, b) => (b.reapedAt || 0) - (a.reapedAt || 0));
+      const selectedProcessGuidance = selectedProcess && selectedProcess.type !== 'dead'
+        ? getProcessGuidance(selectedProcess)
+        : null;
+      const selectedProcessHasProtectedActions = Boolean(selectedProcess && isProtectedActionProcess(selectedProcess));
+      const relatedProcessesForSelection = selectedProcess && selectedProcess.type !== 'dead'
+        ? dashboardProcessRecords.filter(process => process.type !== 'dead'
+          && getProcessGroupKey(process) === getProcessGroupKey(selectedProcess))
+        : [];
+      const canKillAllRelated = relatedProcessesForSelection.length > 1
+        && relatedProcessesForSelection.every(process => !isProtectedActionProcess(process));
 
       return (
         <div className={`min-h-screen fixed-landscape-root ${isDarkMode ? '' : 'light-theme'}`}>
-          {showSplash && (
-            <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center text-white transition-opacity duration-1000">
-              <div className="text-center p-[30px]">
-                <div className="mb-6 flex justify-center">
-                  <div className="w-[109px] h-[109px] flex items-center justify-center animate-pulse">
-                    <img
-                      src="assets/images/logo.png"
-                      alt="Sys Sweep logo"
-                      draggable="false"
-                      className="splash-logo-image"
-                    />
-                  </div>
-                </div>
-                <h1 className="text-[42px] font-heading font-bold mb-3 tracking-wide text-purple-300">Sys Sweep</h1>
-                <p className="text-gray-400 text-[24px] mb-8 max-w-[900px] mx-auto">Initializing system daemon & loading procfs process telemetry...</p>
-                <div className="flex items-center justify-center space-x-2">
-                  <div className="w-[10px] h-[10px] bg-purple-500 rounded-full animate-bounce"></div>
-                  <div className="w-[10px] h-[10px] bg-purple-400 rounded-full animate-bounce splash-bounce-delay-200"></div>
-                  <div className="w-[10px] h-[10px] bg-purple-300 rounded-full animate-bounce splash-bounce-delay-400"></div>
-                </div>
-                <div className="mt-6 text-[21px] text-purple-400 font-ubuntu-mono">Launching dashboard in {splashTimer}s...</div>
+          {showStartupSplash && (
+            <div className="startup-countdown-splash" role="status" aria-live="polite">
+              <div className="startup-countdown-card">
+                <img className="startup-countdown-logo" src="assets/images/logo.png" alt="Sys Sweep logo" />
+                <h1>SYS SWEEP</h1>
+                <p>Initializing system daemon &amp; loading process telemetry…</p>
+                <div className="startup-countdown-track" aria-hidden="true"><span style={{ width: `${((5 - startupCountdown) / 5) * 100}%` }} /></div>
+                <p className="startup-countdown-label">Launching dashboard in {startupCountdown}s…</p>
               </div>
             </div>
           )}
-
+          {!viewportMeetsMinimumSize && (
+            <div className="viewport-size-gate" role="alertdialog" aria-modal="true" aria-labelledby="viewport-size-title">
+              <div className="viewport-size-gate-content">
+                <span className="material-icons" aria-hidden="true">screen_rotation</span>
+                <h1 id="viewport-size-title">Sys Sweep needs a landscape window</h1>
+                <p>Enlarge the window to at least 1024 × 658 px and a 14:9 aspect ratio, then continue.</p>
+              </div>
+            </div>
+          )}
           {showKillConfirmation && selectedProcess && (
-            <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]">
+            <div
+              className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]"
+              onClick={() => setShowKillConfirmation(false)}
+            >
               <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="kill-confirmation-title"
                 className="w-full max-w-[446px] bg-[#181824] border border-red-700/70 rounded-2xl p-[22px] shadow-2xl text-center"
+                onClick={event => event.stopPropagation()}
               >
                 <h2 id="kill-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">
-                  Confirm process termination
+                  {selectedProcess.isDemo ? 'Confirm simulated kill' : 'Confirm process termination'}
                 </h2>
-                <p className="text-gray-200 mb-6">
-                  Are you sure you want to kill this process? This will terminate {selectedProcess.name} (PID #{selectedProcess.id}) and cannot be undone.
+                <p className="confirmation-dialog-copy text-gray-200 mb-6">
+                  {selectedProcess.isDemo
+                    ? `This will remove ${selectedProcess.name} from the simulated process list and move it to the Crypt. No host process will be touched.`
+                    : `Are you sure you want to kill this process? This will terminate ${selectedProcess.name} (PID #${selectedProcess.id}) and cannot be undone.`}
                 </p>
-                <p className="text-gray-400 text-[13px] mb-6">
-                  {selectedProcess.executableName?.toLowerCase().startsWith('sys-sweep-daemon')
-                    ? 'This will stop Sys Sweep monitoring and disconnect the dashboard.'
-                    : 'Only this process identity will be targeted. Related application processes may also close if the operating system or application exits them.'}
-                </p>
+                {!selectedProcess.isDemo && (
+                  <p className="confirmation-dialog-copy text-gray-400 text-[13px] mb-6">
+                    {selectedProcess.executableName?.toLowerCase().startsWith('sys-sweep-daemon')
+                      ? 'This will stop Sys Sweep monitoring and disconnect the dashboard.'
+                      : 'Only this process identity will be targeted. Related application processes may also close if the operating system or application exits them.'}
+                  </p>
+                )}
                 <div className="flex justify-center gap-3">
                   <button
                     onClick={() => {
@@ -1289,6 +1927,178 @@
             </div>
           )}
 
+          {killAllConfirmationProcesses && killAllConfirmationProcesses.length > 1 && (
+            <div
+              className="kill-all-confirmation-overlay"
+              onClick={() => setKillAllConfirmationProcesses(null)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="kill-all-confirmation-title"
+                className="kill-all-confirmation-dialog"
+                onClick={event => event.stopPropagation()}
+              >
+                <h2 id="kill-all-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">
+                  Kill all {getProcessApplicationLabel(killAllConfirmationProcesses[0])} processes?
+                </h2>
+                <p className="confirmation-dialog-copy text-gray-200 mb-4">
+                  {killAllConfirmationProcesses[0].isDemo
+                    ? `This will simulate closing all ${killAllConfirmationProcesses.length} related ${getProcessApplicationLabel(killAllConfirmationProcesses[0])} process cards and move them to the Crypt. No host process will be changed.`
+                    : `This asks Linux to terminate all ${killAllConfirmationProcesses.length} related ${getProcessApplicationLabel(killAllConfirmationProcesses[0])} processes. All windows for this app may close, background services may stop, and unsaved work may be lost. Save your work first.`}
+                </p>
+                <div className="kill-all-process-list" aria-label="Processes that will be targeted">
+                  {killAllConfirmationProcesses.map(process => (
+                    <span key={process.identityKey || process.id}>
+                      {process.name} · {getProcessIdLabel(process)}
+                    </span>
+                  ))}
+                </div>
+                <div className="flex justify-center gap-3 mt-5">
+                  <button
+                    onClick={() => { void handleKillAllRelated(killAllConfirmationProcesses); }}
+                    className="process-action-button bg-red-700 hover:bg-red-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    YES, KILL ALL
+                  </button>
+                  <button
+                    onClick={() => setKillAllConfirmationProcesses(null)}
+                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    NO
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showRepairConfirmation && selectedProcess && selectedProcess.type !== 'healthy' && (
+            <div
+              className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]"
+              onClick={() => setShowRepairConfirmation(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="repair-confirmation-title"
+                className="w-full max-w-[446px] bg-[#181824] border border-purple-700/70 rounded-2xl p-[22px] shadow-2xl text-center"
+                onClick={event => event.stopPropagation()}
+              >
+                <h2 id="repair-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">Confirm Repair &amp; Patch</h2>
+                <p className="confirmation-dialog-copy text-gray-200 mb-6">
+                  {selectedProcess.isDemo
+                    ? selectedProcess.type === 'zombie'
+                      ? `This clears the simulated stale entry for ${selectedProcess.name} from the dashboard.`
+                      : `This restores the simulated ${selectedProcess.name} card to a healthy state with lower resource use.`
+                    : `Repair & Patch is simulated for ${selectedProcess.name}. It moves this dashboard card to the Crypt; no patch is applied and the live process is not changed.`}
+                </p>
+                <div className="flex justify-center gap-3">
+                  <button
+                    onClick={() => handleRepair(selectedProcess)}
+                    className="process-action-button bg-purple-700 hover:bg-purple-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    YES
+                  </button>
+                  <button
+                    onClick={() => setShowRepairConfirmation(false)}
+                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    NO
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showIsolationConfirmation && selectedProcess && !selectedProcess.isDemo && (
+            <div
+              className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]"
+              onClick={() => setShowIsolationConfirmation(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="isolation-confirmation-title"
+                className="w-full max-w-[446px] bg-[#181824] border border-blue-700/70 rounded-2xl p-[22px] shadow-2xl text-center"
+                onClick={event => event.stopPropagation()}
+              >
+                <h2 id="isolation-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">
+                  {selectedProcess.isIsolated ? 'Release network isolation?' : 'Isolate process network access?'}
+                </h2>
+                <div className="isolation-explanation text-left text-gray-200 mb-6">
+                  {selectedProcess.isIsolated ? <>
+                    <p><strong className="isolation-what">What will happen:</strong> Sys Sweep removes the temporary network block and returns this process to its previous systemd group.</p>
+                    <p>IPv4 and IPv6 network access will be allowed again. This needs administrator authorization.</p>
+                  </> : <>
+                    <p><strong className="isolation-what">What will happen:</strong> Sys Sweep places this process, and processes it starts, in a temporary systemd group and asks Linux to block their IPv4 and IPv6 network traffic.</p>
+                    <p><strong className="isolation-effects">Possible effects:</strong> Internet and other IP network features may stop working. Existing connections may keep working until they close. Unix-domain sockets are not blocked.</p>
+                    <p><strong className="isolation-impact">System impact:</strong> Moving the process may affect how systemd tracks its service. Linux must allow administrator authorization and support cgroup BPF network filtering for the block to take effect.</p>
+                  </>}
+                </div>
+                <div className="flex justify-center gap-3">
+                  <button
+                    onClick={() => {
+                      void handleIsolate(selectedProcess);
+                      setShowIsolationConfirmation(false);
+                    }}
+                    className="process-action-button bg-blue-800 hover:bg-blue-700 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    {selectedProcess.isIsolated ? 'RELEASE' : 'ISOLATE'}
+                  </button>
+                  <button
+                    onClick={() => setShowIsolationConfirmation(false)}
+                    className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg"
+                  >
+                    CANCEL
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showDemoAuthorization && selectedProcess?.isDemo && !selectedProcess.isIsolated && (
+            <div
+              className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]"
+              onClick={() => {
+                setShowDemoAuthorization(false);
+                setDemoAuthorizationValue('');
+              }}
+            >
+              <form
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="demo-authorization-title"
+                className="w-full max-w-[446px] bg-[#181824] border border-purple-700/70 rounded-2xl p-[22px] shadow-2xl"
+                onClick={event => event.stopPropagation()}
+                onSubmit={event => {
+                  event.preventDefault();
+                  if (!demoAuthorizationValue.trim()) return;
+                  setShowDemoAuthorization(false);
+                  setDemoAuthorizationValue('');
+                  void handleIsolate(selectedProcess);
+                }}
+              >
+                <h2 id="demo-authorization-title" className="font-heading font-bold text-[18px] text-white mb-3">Demo authorization</h2>
+                <p className="text-gray-200 mb-3">This demo will simulate the administrator authorization step before showing the isolation result.</p>
+                <p className="text-purple-200 text-[13px] mb-4">Do not enter your Linux password. This field is only a demo input; it is not sent or saved.</p>
+                <label className="block text-gray-200 text-[14px] mb-1" htmlFor="demo-authorization-value">Enter any demo value to continue</label>
+                <input
+                  id="demo-authorization-value"
+                  type="password"
+                  autoComplete="off"
+                  value={demoAuthorizationValue}
+                  onChange={event => setDemoAuthorizationValue(event.target.value)}
+                  className="w-full rounded-lg border border-slate-600 bg-[#0b0b10] px-3 py-2 text-white mb-5"
+                  autoFocus
+                />
+                <div className="flex justify-center gap-3">
+                  <button type="submit" disabled={!demoAuthorizationValue.trim()} className="process-action-button bg-blue-800 hover:bg-blue-700 text-white px-[22px] py-[6px] rounded-lg disabled:opacity-50">AUTHORIZE DEMO</button>
+                  <button type="button" onClick={() => { setShowDemoAuthorization(false); setDemoAuthorizationValue(''); }} className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg">CANCEL</button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {/* FIXED TOPBAR */}
           <header className="fixed top-0 left-0 right-0 z-40 h-[58px] bg-[#8A2BE2] text-white px-[22px] py-0 shadow-lg flex items-center justify-between border-b border-purple-700/50">
             <div className="flex items-center gap-2">
@@ -1302,52 +2112,61 @@
               <span className="text-[20px] font-heading font-bold title-glow tracking-wide">Sys Sweep</span>
               <button
                 type="button"
-                onClick={connectionEnabled ? disconnectFromDaemon : connectToDaemon}
+                onClick={() => {
+                  playTapSound(DIGITAL_TAP_SOUND_SRC);
+                  if (connectionEnabled) disconnectFromDaemon();
+                  else connectToDaemon();
+                }}
+                disabled={!connectionEnabled && connectionStatus === 'connecting'}
                 aria-pressed={connectionEnabled}
                 className={`ml-px topbar-control topbar-stat-pill connect-toggle ${connectionEnabled ? 'is-connected' : 'is-disconnected'} bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 text-white px-2 py-1 text-[12px] font-bold`}
               >
                 <span className="material-icons connect-power-icon" aria-hidden="true">power_settings_new</span>
-                {connectionEnabled ? 'DISCONNECT' : 'CONNECT'}
+                {connectionEnabled ? 'DISCONNECT' : connectionStatus === 'connecting' ? 'CONNECTING…' : 'CONNECT'}
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            {isMonitoring && <div className="flex items-center gap-1">
               <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium text-white">
                 <span className="w-3 h-3 rounded-full bg-[#34d399] shadow-[0_0_8px_#34d399]"></span>
                 <span>Active: <strong className="text-white">{activeCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full flex items-center text-[13px] font-medium text-white">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium">
+                <span className={`material-icons text-[18px] ${healthColor.textClass}`}>favorite</span>
+                <span>Health: <strong className={healthColor.textClass}>{healthScore === null ? '—' : `${healthScore}%`}</strong><span className="ml-1">({activeCount} processes)</span></span>
+              </div>
+
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
                 <span>Kernel tasks: <strong className="text-white">{kernelTaskCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center space-x-2.5 text-[13px] font-medium">
-                <span className={`material-icons text-[18px] ${healthColor.textClass}`}>favorite</span>
-                <span>Health: <strong className={healthColor.textClass}>{healthScore === null ? '—' : `${healthScore}%`}</strong> ({activeCount} processes)</span>
-              </div>
-
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center gap-1 text-[13px] font-medium text-white">
+                <span className="topbar-category-icon" aria-hidden="true">neurology</span>
                 <span>Rogues: <strong className="text-white">{rogueCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center gap-1 text-[13px] font-medium text-white">
+                <span className="topbar-category-icon" aria-hidden="true">water_drop</span>
                 <span>Leaks: <strong className="text-white">{leakCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center gap-1 text-[13px] font-medium text-white">
+                <span className="topbar-category-icon" aria-hidden="true">coronavirus</span>
                 <span>Zombies: <strong className="text-white">{zombieCount}</strong></span>
               </div>
 
-              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center text-[13px] font-medium text-white">
+              <div className="topbar-control topbar-stat-pill bg-[#25252b]/65 backdrop-blur-md rounded-full border border-purple-400/30 flex items-center gap-1 text-[13px] font-medium text-white">
+                <span className="topbar-category-icon" aria-hidden="true">crib</span>
                 <span>Orphans: <strong className="text-white">{orphanCount}</strong></span>
               </div>
 
-            </div>
+            </div>}
           </header>
 
           {/* MAIN CANVAS: Active Meadow Grid + Side Crypt Column */}
           <main className="dashboard-main pt-[58px] pb-0 px-[22px]">
-            <div className="toolbar-bottom-glow -mx-[22px] sticky top-[58px] z-30 bg-dark-card bg-[#121218] p-[14px] rounded-none border border-slate-800 mb-6 flex flex-nowrap items-center justify-between gap-4 shadow-md">
+            <div className="toolbar-bottom-glow -mx-[22px] sticky top-[58px] z-30 bg-dark-card bg-[#121218] p-[14px] rounded-none border border-slate-800 mb-6 flex flex-nowrap items-center justify-start gap-2 shadow-md">
               <div className="toolbar-search-container flex items-center space-x-3">
                 <div className="relative w-full">
                   <span className="material-icons absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-[16px]">search</span>
@@ -1409,17 +2228,31 @@
                 </div>
               </div>
 
+              <button
+                type="button"
+                onClick={handleDemoModeToggle}
+                disabled={!isMonitoring}
+                aria-pressed={demoMode}
+                aria-label={demoMode ? 'Reset demo mode' : 'Start demo mode'}
+                className={`demo-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold ${demoMode ? 'is-active' : ''}`}
+              >
+                <span className="material-icons" aria-hidden="true">{demoMode ? 'pause' : 'play_arrow'}</span>
+                <span>{demoMode ? 'RESET DEMO' : 'DEMO MODE'}</span>
+              </button>
+
             </div>
 
             {/* Split Screen Grid Layout: Active Process Meadow (Left) & Crypt Column (Right) */}
-            <div className="process-crypt-layout grid gap-6">
+            <div className={`process-crypt-layout grid gap-6 ${isMonitoring ? '' : 'is-disconnected'}`}>
+              {isMonitoring ? <>
               {/* ACTIVE / ANOMALY PROCESS MEADOW (Sorted Highest to Lowest CPU) */}
               <div
                 onScroll={handleProcessScroll}
                 className={`active-process-scroll ${isProcessScrolling ? 'is-scrolling' : ''} grid grid-cols-2 xl:grid-cols-3 gap-5`}
               >
                 <p className="process-description active-process-note text-gray-200 text-[14px] leading-relaxed">
-                  Showing max. 6 healthy processes with highest resource usage.
+                  Showing max. 24 healthy process cards with highest resource usage.
+                  {demoMode && <span className="demo-mode-note"> Demo mode shows simulated cards only; topbar counts remain separate from demo data. No host process is created or changed.</span>}
                 </p>
                 {processCardsToRender.map(({ process: proc, isLeaving }) => {
                   const meta = TYPE_META[proc.type] || TYPE_META.healthy;
@@ -1431,10 +2264,14 @@
                   return (
                     <div
                       key={proc.identityKey || proc.id}
-                      onClick={() => setSelectedProcess(proc)}
+                      onClick={() => {
+                        playTapSound(DIGITAL_TAP_SOUND_SRC);
+                        setSelectedProcess(proc);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault();
+                          playTapSound(DIGITAL_TAP_SOUND_SRC);
                           setSelectedProcess(proc);
                         }
                       }}
@@ -1451,13 +2288,16 @@
                                 {proc.name}
                               </h3>
                               {' '}
-                              <span className="process-card-pid whitespace-nowrap text-gray-subtle text-gray-300 text-[14px] font-ubuntu-mono">PID #{proc.id}</span>
+                              <span className="process-card-pid whitespace-nowrap text-gray-subtle text-gray-300 text-[14px] font-ubuntu-mono">{getProcessIdLabel(proc)}</span>
                             </div>
                             <div className="flex shrink-0 flex-col process-card-header-pills gap-1">
+                              {proc.isDemo && <span className="demo-process-pill">DEMO</span>}
+                              {proc.isIsolated && <span className="demo-process-pill">{proc.isDemo ? 'NET BLOCKED' : 'NETWORK POLICY'}</span>}
+                              {proc.isPatched && <span className="demo-process-pill">PATCHED</span>}
                               <span className={`shrink-0 whitespace-nowrap px-2 py-[2px] rounded-md text-[12px] font-ubuntu-mono font-semibold border ${meta.badgeBg}`}>
                                 {meta.label}
                               </span>
-                              <span className="process-card-category-pill whitespace-nowrap text-[12px] font-ubuntu-mono px-2 py-[2px] rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                              <span className="process-category-pill process-card-category-pill whitespace-nowrap text-[12px] font-ubuntu-mono px-2 py-[2px] rounded-md border" style={getProcessCategoryStyle(proc.category || 'System')}>
                                 {proc.category || 'System'}
                               </span>
                             </div>
@@ -1476,7 +2316,7 @@
                                 <span>{proc.cpu.toFixed(2)}%</span>
                               </div>
                               <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden">
-                                <div className="progress-fill h-full transition-all duration-500" style={{ backgroundColor: cpuColor, width: `${cpuFill}%` }}></div>
+                              <div className="progress-fill h-full" style={{ backgroundColor: cpuColor, width: `${cpuFill}%` }}></div>
                               </div>
                             </div>
 
@@ -1486,12 +2326,12 @@
                                 <span>{proc.mem.toFixed(2)}MB</span>
                               </div>
                               <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden">
-                                <div className="progress-fill h-full transition-all duration-500" style={{ backgroundColor: memoryColor, width: `${memoryFill}%` }}></div>
+                                <div className="progress-fill h-full" style={{ backgroundColor: memoryColor, width: `${memoryFill}%` }}></div>
                               </div>
                             </div>
                             <div id={`process-tooltip-${proc.id}`} className="process-card-tooltip" role="tooltip">
                               <span className="font-bold text-purple-300">Bio:</span>
-                              <span>{proc.epitaph || proc.bio}</span>
+                              <span>{proc.epitaph || getProcessBio(proc)}</span>
                             </div>
                           </div>
                         </div>
@@ -1513,7 +2353,10 @@
                       <div className="chart-control-buttons">
                         <button
                           type="button"
-                          onClick={() => setChartMode('grouped_bar')}
+                          onClick={() => {
+                            setBarTooltip(null);
+                            setChartMode('grouped_bar');
+                          }}
                           aria-pressed={chartMode === 'grouped_bar'}
                           className={`chart-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold transition-all ${
                             chartMode === 'grouped_bar'
@@ -1522,11 +2365,14 @@
                           }`}
                         >
                           <span className="material-icons">bar_chart</span>
-                          <span>CPU &amp; MEM</span>
+                          <span>BAR</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setChartMode('scatter')}
+                          onClick={() => {
+                            setBarTooltip(null);
+                            setChartMode('scatter');
+                          }}
                           aria-pressed={chartMode === 'scatter'}
                           className={`chart-mode-button font-heading px-2 py-1 rounded-lg text-[12px] font-bold transition-all ${
                             chartMode === 'scatter'
@@ -1535,14 +2381,31 @@
                           }`}
                         >
                           <span className="material-icons">scatter_plot</span>
-                          <span>CPU vs MEM</span>
+                          <span>PLOT</span>
                         </button>
                       </div>
                     </div>
                   </div>
-                  {chartLoadError ? (
+                  {activeProcesses.length > 0 && (
+                    <div className="process-resource-leaders" aria-label="Highest resource use">
+                      <div className="process-resource-leader">
+                        <span className="process-resource-leader-title highest-cpu-title">Highest CPU: {highestCpuProcess.cpu.toFixed(2)}%</span>
+                        <div className="process-resource-leader-detail">
+                          <span className="process-resource-leader-name">{getProcessShortName(highestCpuProcess)}</span>
+                        </div>
+                      </div>
+                      <div className="process-resource-leader">
+                        <span className="process-resource-leader-title highest-memory-title">Highest MEM: {highestMemoryProcess.mem.toFixed(2)} MB</span>
+                        <div className="process-resource-leader-detail">
+                          <span className="process-resource-leader-name">{getProcessShortName(highestMemoryProcess)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {!isGroupedBarChart && chartLoadError ? (
                     <p className="process-chart-error" role="alert">{chartLoadError}</p>
                   ) : (
+                    <>
                     <div className={`process-chart-layout ${isGroupedBarChart ? 'is-grouped-bar' : 'is-scatter'}`}>
                       <div
                         className="process-chart-axis process-chart-axis-top"
@@ -1570,8 +2433,82 @@
                         onScroll={handleChartScroll}
                         className={`process-chart-scroll ${isChartScrolling ? 'is-scrolling' : ''}`}
                       >
-                          <div className={`process-chart-canvas ${hasReceivedSnapshot ? 'is-feed-active' : ''}`} style={{ height: `${chartCanvasHeight}px` }}>
-                          <canvas ref={processChartCanvasRef} aria-label="Filtered process CPU and memory chart" role="img"></canvas>
+                        <div className={`process-chart-canvas ${hasReceivedSnapshot ? 'is-feed-active' : ''}`} style={{ height: `${chartCanvasHeight}px` }}>
+                          {isGroupedBarChart ? (
+                            <svg
+                              className={`process-chart-bars-svg ${showInitialChartReveal ? 'is-initial-reveal' : ''}`}
+                              viewBox={`0 0 1000 ${chartCanvasHeight}`}
+                              preserveAspectRatio="none"
+                              role="img"
+                              aria-label="Process CPU and memory bars, sorted by highest relative resource usage"
+                            >
+                              {chartRankedProcesses.map((process, index) => {
+                                const colors = getProcessBarColors(process);
+                                const cpuWidth = Math.min(100, Math.max(0, process.cpu));
+                                const memoryWidth = Math.min(100, Math.max(0, process.mem / chartMemoryMax * 100));
+                                return (
+                                  <g
+                                    key={process.identityKey || process.id}
+                                    className="process-chart-bar-group"
+                                    style={{ transform: `translateY(${index * 38.5}px)` }}
+                                    onMouseEnter={event => {
+                                      const rect = event.currentTarget.ownerSVGElement.parentElement.getBoundingClientRect();
+                                      setBarTooltip({
+                                        process,
+                                        x: Math.max(8, Math.min(event.clientX - rect.left + 12, rect.width - 230)),
+                                        y: Math.max(8, Math.min(event.clientY - rect.top + 12, rect.height - 112))
+                                      });
+                                    }}
+                                    onMouseMove={event => {
+                                      const rect = event.currentTarget.ownerSVGElement.parentElement.getBoundingClientRect();
+                                      setBarTooltip({
+                                        process,
+                                        x: Math.max(8, Math.min(event.clientX - rect.left + 12, rect.width - 230)),
+                                        y: Math.max(8, Math.min(event.clientY - rect.top + 12, rect.height - 112))
+                                      });
+                                    }}
+                                    onMouseLeave={() => setBarTooltip(null)}
+                                  >
+                                    <rect
+                                      className="process-chart-bar process-chart-bar-cpu"
+                                      x="0"
+                                      y="8"
+                                      width={cpuWidth * 10}
+                                      height="8"
+                                      rx="3"
+                                      fill={colors.cpu}
+                                      style={{ width: `${cpuWidth}%` }}
+                                    />
+                                    <rect
+                                      className="process-chart-bar process-chart-bar-memory"
+                                      x="0"
+                                      y="21"
+                                      width={memoryWidth * 10}
+                                      height="8"
+                                      rx="3"
+                                      fill={colors.memory}
+                                      style={{ width: `${memoryWidth}%` }}
+                                    />
+                                  </g>
+                                );
+                              })}
+                            </svg>
+                          ) : (
+                            <canvas ref={processChartCanvasRef} aria-label="Process CPU and memory scatterplot; hover a dot to see its name, process ID, CPU, and memory" role="img"></canvas>
+                          )}
+                          {isGroupedBarChart && barTooltip && (
+                            <div
+                              className="process-chart-bar-tooltip"
+                              style={{ left: `${barTooltip.x}px`, top: `${barTooltip.y}px` }}
+                              role="tooltip"
+                            >
+                              <strong>{barTooltip.process.name}</strong>
+                              <span>{getProcessIdLabel(barTooltip.process)}</span>
+                              <span>CPU: {barTooltip.process.cpu.toFixed(2)}%</span>
+                              <span>Memory: {barTooltip.process.mem.toFixed(2)} MB</span>
+                              <span>Live: {formatProcessDuration(barTooltip.process.time)}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div
@@ -1597,6 +2534,7 @@
                         )}
                       </div>
                     </div>
+                    </>
                   )}
                 </section>
 
@@ -1618,23 +2556,41 @@
                       deadProcesses.slice(0, 3).map((proc) => (
                         <div
                           key={proc.id}
-                          onClick={() => setSelectedProcess(proc)}
+                          onClick={() => {
+                            playTapSound(DIGITAL_TAP_SOUND_SRC);
+                            setShowKillConfirmation(false);
+                            setKillAllConfirmationProcesses(null);
+                            setShowRepairConfirmation(false);
+                            setShowIsolationConfirmation(false);
+                            setSelectedProcess({
+                              ...proc,
+                              type: 'dead',
+                              name: proc.name || proc.osName || 'Unknown process',
+                              category: proc.category || 'App/Worker',
+                              previousType: proc.previousType || 'healthy',
+                              cpuAtDeath: Number(proc.cpuAtDeath ?? proc.cpu) || 0,
+                              memAtDeath: Number(proc.memAtDeath ?? proc.mem) || 0,
+                              time: Number(proc.time) || 0
+                            });
+                          }}
                           className="dead-process-card bg-[#0e0e14] border border-slate-800 rounded-xl p-[10px] cursor-pointer hover:border-slate-600 transition-all flex items-center gap-3"
                         >
                           <div className="flex-shrink-0">
                             <div className="relative top-[1px]">
                               <ProcessAvatar
-                                type={proc.previousType || proc.type}
+                                type={isSysSweepDaemonProcess(proc) ? 'healthy' : proc.previousType || proc.type}
                                 isDead={true}
                                 className="tombstone-avatar-image"
                               />
                             </div>
                           </div>
                           <div className="dead-process-card-content">
-                            <h4 className="font-heading font-bold text-[13px] text-white truncate">{proc.name}</h4>
+                            <h4 className="font-heading font-bold text-[13px] text-white truncate">
+                              {proc.name} {proc.isDemo && <span className="demo-process-pill">DEMO</span>}
+                            </h4>
                             <div className="flex items-center space-x-2 mt-0.5">
-                              <span className="text-[14px] font-ubuntu-mono text-gray-300">PID #{proc.id}</span>
-                              <span className="text-[13px] font-ubuntu-mono px-2 py-0.5 rounded-md bg-slate-900 text-gray-300 border border-slate-800">
+                              <span className="text-[14px] font-ubuntu-mono text-gray-300">{getProcessIdLabel(proc)}</span>
+                              <span className="process-category-pill text-[13px] font-ubuntu-mono px-2 py-0.5 rounded-md border" style={getProcessCategoryStyle(proc.category || 'App/Worker')}>
                                 {proc.category || 'App/Worker'}
                               </span>
                             </div>
@@ -1645,6 +2601,13 @@
                   </div>
                 </div>
               </div>
+              </> : (
+                <p className="process-disconnected-message">
+                  {connectionEnabled && connectionStatus === 'connecting'
+                    ? 'Connecting to the monitoring daemon…'
+                    : 'Click the CONNECT button in the topbar to start the monitoring daemon!'}
+                </p>
+              )}
             </div>
           </main>
 
@@ -1655,6 +2618,11 @@
               onClick={() => {
                 setSelectedProcess(null);
                 setShowKillConfirmation(false);
+                setKillAllConfirmationProcesses(null);
+                setShowRepairConfirmation(false);
+                setShowIsolationConfirmation(false);
+                setShowDemoAuthorization(false);
+                setDemoAuthorizationValue('');
               }}
             >
               <div
@@ -1665,6 +2633,8 @@
                   onClick={() => {
                     setSelectedProcess(null);
                     setShowKillConfirmation(false);
+                    setKillAllConfirmationProcesses(null);
+                    setShowRepairConfirmation(false);
                   }}
                   className={`absolute ${selectedProcess.type === 'dead' ? 'top-[8px]' : 'top-[21px]'} left-1/2 z-10 -translate-x-1/2 text-gray-200 hover:text-white bg-slate-800 border border-slate-600 rounded-full w-[34px] h-[34px] flex items-center justify-center`}
                   aria-label="Close process details"
@@ -1689,15 +2659,17 @@
                   <div className={selectedProcess.type === 'dead' ? 'dead-tombstone-center-group' : ''}>
                   {selectedProcess.type === 'dead' ? (
                     <div className="text-center">
-                      <div className="dead-popup-details-card">
-                        <h2 className="dead-popup-name dead-popup-line-highlight font-heading font-bold text-[17px] text-white">
+                      <div className="dead-popup-name-highlight">
+                        <h2 className="dead-popup-name font-heading font-bold text-[17px] text-white">
                           {selectedProcess.name}
                         </h2>
-                        <p className="dead-popup-pid dead-popup-line-highlight font-ubuntu-mono text-[16px]">
-                          <span>PID</span> <span>#{selectedProcess.id}</span>
+                      </div>
+                      <div className="dead-popup-details-card dead-popup-line-highlight">
+                        <p className="dead-popup-pid font-ubuntu-mono text-[17px]">
+                          {selectedProcess.isDemo ? getProcessIdLabel(selectedProcess) : <>PID <span>#{selectedProcess.id}</span></>}
                         </p>
-                        <p className="dead-popup-line-highlight text-gray-300 font-ubuntu-mono text-[16px]">
-                          <span className="text-[#fde68a]">{selectedProcess.category || 'Worker'}</span>
+                        <p className="text-gray-300 font-ubuntu-mono text-[16px]">
+                          <span className="process-category-pill rounded-md border px-2 py-[2px]" style={getProcessCategoryStyle(selectedProcess.category || 'App/Worker')}>{selectedProcess.category || 'Worker'}</span>
                           {selectedProcess.parent && (
                             <>
                               {' • '}
@@ -1705,10 +2677,10 @@
                             </>
                           )}
                         </p>
-                        <div className="process-popup-stats dead-popup-line-highlight font-ubuntu-mono">
-                          <span><span className="text-gray-300">MEMORY</span> <span className="text-white font-bold">{Number(selectedProcess.memAtDeath ?? selectedProcess.mem).toFixed(2)} MB</span></span>
+                        <div className="process-popup-stats font-ubuntu-mono">
+                          <span><span className="text-gray-300">MEMORY</span> <span className="text-white font-bold">{(Number(selectedProcess.memAtDeath ?? selectedProcess.mem) || 0).toFixed(2)} MB</span></span>
                           <span aria-hidden="true" className="text-gray-500">•</span>
-                          <span><span className="text-gray-300">CPU USAGE</span> <span className="text-white font-bold">{(selectedProcess.cpuAtDeath ?? selectedProcess.cpu).toFixed(2)}%</span></span>
+                          <span><span className="text-gray-300">CPU USAGE</span> <span className="text-white font-bold">{(Number(selectedProcess.cpuAtDeath ?? selectedProcess.cpu) || 0).toFixed(2)}%</span></span>
                           <span aria-hidden="true" className="text-gray-500">•</span>
                           <span><span className="text-gray-300">LIVED</span> <span className="text-white font-bold">{formatProcessDuration(selectedProcess.time)}</span></span>
                         </div>
@@ -1720,7 +2692,10 @@
                         <span className={`shrink-0 whitespace-nowrap px-2 py-[2px] rounded-md text-[13px] font-ubuntu-mono font-semibold border ${TYPE_META[selectedProcess.type]?.badgeBg || 'bg-slate-800 text-gray-200 border-slate-700'}`}>
                           {TYPE_META[selectedProcess.type]?.label || selectedProcess.type}
                         </span>
-                        <span className="shrink-0 whitespace-nowrap text-[13px] font-ubuntu-mono px-2 py-[2px] rounded-md bg-slate-800 text-gray-300 border border-slate-700">
+                        {selectedProcess.isDemo && <span className="demo-process-pill">DEMO</span>}
+                        {selectedProcess.isIsolated && <span className="demo-process-pill">{selectedProcess.isDemo ? 'NET BLOCKED' : 'NETWORK POLICY'}</span>}
+                        {selectedProcess.isPatched && <span className="demo-process-pill">PATCHED</span>}
+                        <span className="process-category-pill shrink-0 whitespace-nowrap text-[13px] font-ubuntu-mono px-2 py-[2px] rounded-md border" style={getProcessCategoryStyle(selectedProcess.category || 'App/Worker')}>
                           {selectedProcess.category || 'Worker'}
                         </span>
                       </div>
@@ -1731,17 +2706,11 @@
                         {selectedProcess.name}
                       </h2>
                       <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
-                        PID <span className="text-white">#{selectedProcess.id}</span>
+                        <span className="text-white">{getProcessIdLabel(selectedProcess)}</span>
                       </p>
-                      <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
-                        <span className="text-[#fde68a]">{selectedProcess.category || 'Worker'}</span>
-                        {selectedProcess.parent && (
-                          <>
-                            {' • '}
-                            <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
-                          </>
-                        )}
-                      </p>
+                      {selectedProcess.parent && <p className="text-gray-300 font-ubuntu-mono text-[16px] mt-[2px]">
+                        <span className="text-[#a1e335]">Parent:</span> <span className="text-white">{selectedProcess.parent}</span>
+                      </p>}
                       {selectedProcess.terminationPending && (
                         <p className="mt-1 text-amber-300 text-[13px] font-ubuntu-mono">Termination requested; waiting for process exit.</p>
                       )}
@@ -1755,17 +2724,13 @@
                     </div>
                   )}
 
-                  <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-[14px] ${selectedProcess.type === 'dead' ? 'text-center mb-0' : 'text-left mb-[13px]'}`}>
+                  <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-[14px] ${selectedProcess.type === 'dead' ? 'dead-process-cause-box text-center mb-0' : 'text-left mb-[13px]'}`}>
                     <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[18px] text-center mb-2 border-b border-slate-800 pb-1">
                       {selectedProcess.type === 'dead' ? 'Cause of Death:' : 'Bio:'}
                     </h4>
                     <p className="process-description text-gray-200 text-[14px] leading-relaxed">
                       {selectedProcess.type === 'dead' ? (selectedProcess.epitaph || selectedProcess.bio) : (
-                        <>
-                          {selectedProcess.roleDescription}
-                          <span className="block mt-2 text-gray-400 text-[12px] font-ubuntu-mono">Executable: {selectedProcess.executableName}</span>
-                          <span className="block mt-2">{selectedProcess.bio}</span>
-                        </>
+                        <span>{getProcessBio(selectedProcess, false)}</span>
                       )}
                     </p>
                   </div>
@@ -1774,20 +2739,27 @@
                     <div className="process-guidance-grid bg-[#101018] border border-slate-800 rounded-2xl p-[14px] mb-[17px] text-left">
                       <section className="process-guidance-section process-guidance-column process-guidance-column-first">
                         <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Why should I care?</h4>
-                        <p className="process-guidance-copy text-gray-200 leading-relaxed">{TYPE_META[selectedProcess.type]?.whyCare}</p>
+                        <p className="process-guidance-copy text-gray-200 leading-relaxed">{selectedProcessGuidance?.whyCare}</p>
                       </section>
                       <section className="process-guidance-section process-guidance-column process-guidance-column-last">
                         <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Recommended action</h4>
-                        <p className="process-guidance-copy text-gray-200 leading-relaxed">{TYPE_META[selectedProcess.type]?.recommendedAction}</p>
+                        <p className="process-guidance-copy text-gray-200 leading-relaxed">
+                          {selectedProcessGuidance?.recommendedAction?.startsWith('No action is needed') ? (
+                            <><strong>No action is needed</strong>{selectedProcessGuidance.recommendedAction.slice('No action is needed'.length)}</>
+                          ) : selectedProcessGuidance?.recommendedAction}
+                        </p>
                       </section>
                     </div>
                   )}
 
                   {selectedProcess.type !== 'dead' && (
-                    <div className={`grid gap-3 ${selectedProcess.type === 'healthy' ? 'grid-cols-2 max-w-[280px] mx-auto' : 'grid-cols-3'}`}>
-                      {selectedProcess.type !== 'healthy' && (
+                    <div
+                      className={`grid gap-3 ${selectedProcessHasProtectedActions ? (selectedProcess.isIsolated ? 'grid-cols-2 max-w-[280px] mx-auto' : 'grid-cols-1 max-w-[180px] mx-auto') : canKillAllRelated ? 'grid-cols-3' : selectedProcess.type === 'healthy' ? 'grid-cols-2 max-w-[280px] mx-auto' : 'grid-cols-3'}`}
+                      style={canKillAllRelated && !selectedProcessHasProtectedActions ? { gridTemplateColumns: `repeat(${selectedProcess.type === 'healthy' ? 3 : 4}, minmax(0, 1fr))` } : undefined}
+                    >
+                      {selectedProcess.type !== 'healthy' && !selectedProcessHasProtectedActions && (
                         <button
-                          onClick={() => handleRepair(selectedProcess)}
+                          onClick={() => setShowRepairConfirmation(true)}
                           className="process-action-button bg-purple-700 hover:bg-purple-600 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px]"
                         >
                           <span className="material-icons text-[18px]">cleaning_services</span>
@@ -1797,21 +2769,64 @@
 
                       <button
                         onClick={() => setShowKillConfirmation(true)}
-                        disabled={selectedProcess.terminationPending}
-                        className={`process-action-button bg-red-700 hover:bg-red-600 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px] ${selectedProcess.terminationPending ? 'opacity-50 cursor-not-allowed' : ''}`}
+                        disabled={selectedProcess.terminationPending || selectedProcessHasProtectedActions}
+                        title={selectedProcessHasProtectedActions ? 'Kill is disabled for Security and System processes to protect system and security services.' : undefined}
+                        className={`process-action-button process-kill-button text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px] ${selectedProcess.terminationPending || selectedProcessHasProtectedActions ? 'opacity-50 cursor-not-allowed' : ''}`}
                       >
-                        <span className="material-icons text-[18px]">skull</span>
+                        <span className="material-symbols-rounded text-[18px]" aria-hidden="true">skull</span>
                         <span>{selectedProcess.terminationPending ? 'Waiting' : 'Kill'}</span>
                       </button>
 
-                      <button
-                        onClick={() => handleIsolate(selectedProcess)}
-                        className="process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px]"
+                      {canKillAllRelated && (
+                        <button
+                          onClick={() => setKillAllConfirmationProcesses(relatedProcessesForSelection)}
+                          className="process-action-button process-kill-all-button text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[12px] leading-tight"
+                          title={`Kill all ${getProcessApplicationLabel(selectedProcess)} processes (${relatedProcessesForSelection.length})`}
+                        >
+                          <span className="material-symbols-rounded text-[18px]" aria-hidden="true">deceased</span>
+                          <span>Kill all {getProcessApplicationLabel(selectedProcess)} processes</span>
+                        </button>
+                      )}
+
+                      {(!selectedProcessHasProtectedActions || selectedProcess.isIsolated) && <button
+                        onClick={() => selectedProcess.isDemo
+                          ? selectedProcess.isIsolated
+                            ? handleIsolate(selectedProcess)
+                            : setShowDemoAuthorization(true)
+                          : setShowIsolationConfirmation(true)}
+                        disabled={!selectedIsolationSupported}
+                        title={selectedIsolationSupported
+                          ? (selectedProcess.isDemo ? undefined : 'Linux systemd network filtering; requires administrator authorization and cgroup BPF support.')
+                          : 'Real process network isolation is currently supported only on Linux.'}
+                        className={`process-action-button bg-blue-800 hover:bg-blue-700 text-white py-[9px] px-[5px] rounded-xl flex flex-col items-center justify-center space-y-[3px] transition-all text-[15px] ${selectedIsolationSupported ? '' : 'opacity-50 cursor-not-allowed'}`}
                       >
-                        <span className="material-icons text-[18px]">shield</span>
-                        <span>Isolate</span>
-                      </button>
+                          <span className="material-icons text-[18px]">{selectedProcess.isIsolated ? 'wifi' : 'wifi_off'}</span>
+                          <span>{selectedProcess.isIsolated ? (selectedProcess.isDemo ? 'Release Isolation' : 'Release Network Block') : (selectedProcess.isDemo ? 'Isolate' : 'Isolate Network')}</span>
+                      </button>}
                     </div>
+                  )}
+                  {selectedProcess.type !== 'dead' && selectedProcessHasProtectedActions && (
+                    <p className="protected-process-action-note">
+                      Kill is disabled for Security and System processes to protect system, desktop, networking, and security services. New isolation and Repair &amp; Patch are unavailable for these categories. If a network block is already active, use Release Network Block to restore access.
+                    </p>
+                  )}
+                  {selectedProcess.isDemo && selectedProcess.type !== 'dead' && (
+                    <p className="demo-process-action-note">
+                      {selectedProcess.isIsolated
+                        ? 'Simulated isolation is active: network access is blocked for this example while it stays running. CPU and memory are unchanged; select Release Isolation to restore access.'
+                        : selectedProcess.isPatched
+                          ? 'Repair & Patch completed in the demo: this example is now healthy and its CPU and memory use are lower. Kill moves it to the Crypt; Isolate blocks simulated network access. No host process is affected.'
+                        : selectedProcess.type === 'zombie'
+                          ? 'Demo actions are simulated. Kill moves this stale entry to the Crypt; Repair & Patch clears it through simulated parent cleanup; Isolate blocks simulated network access. No host process is affected.'
+                          : 'Demo actions are simulated. Kill moves this card to the Crypt; Repair & Patch restores it to a healthy state with lower resource use; Isolate blocks simulated network access. No host process is affected.'}
+                    </p>
+                  )}
+                  {!selectedProcess.isDemo && selectedProcess.type !== 'dead' && selectedIsolationSupported && !selectedProcessHasProtectedActions && (
+                    <p className="demo-process-action-note">
+                      {selectedProcess.isIsolated
+                        ? 'Systemd has applied an IPv4/IPv6 deny policy to this temporary process scope. Child processes share it; existing sockets may continue working, and Unix-domain sockets are not blocked. Release Network Block restores the original systemd cgroup.'
+                        : 'Linux systemd can apply an IPv4/IPv6 deny policy to a temporary process scope. Child processes may share it; existing sockets may continue working. This requires administrator authorization and cgroup BPF support.'}
+                    </p>
                   )}
                   </div>
                   </div>
@@ -1847,18 +2862,36 @@
                   <span className="material-icons epitaphs-icon">history_edu</span>
                   <h4 className="font-heading font-bold text-[16px]">EPITAPHS</h4>
                 </div>
-                <span className="text-[11px] text-gray-500 font-ubuntu-mono">LIVE PROCESS FEED</span>
+                <div className="epitaphs-feed-controls">
+                  <button
+                    type="button"
+                    className="epitaph-clear-button"
+                    onClick={() => setLogs([])}
+                    title="Clear console text"
+                    aria-label="Clear Epitaphs console"
+                  >
+                    CLEAR
+                  </button>
+                  <span className="text-[11px] text-gray-500 font-ubuntu-mono">LIVE PROCESS FEED</span>
+                </div>
               </div>
               <div ref={epitaphsConsoleRef} className="epitaphs-console-body bg-[#07070a] p-[10px] rounded-xl border border-slate-900 h-[94px] overflow-y-auto font-ubuntu-mono text-[14px] space-y-1">
                 {logs.map((log, idx) => {
                   const timestamp = log.match(/^(\[\d{2}:\d{2}\]\s*)/)?.[0] || '';
                   const message = log.slice(timestamp.length);
-                  const tag = message.match(/^\[(KIRO HOOK|SYSTEM READY|STALE DATA|VISIBILITY NOTE|CONNECT|KILL CONFIRMED)\]/)?.[0] || '';
-                  const tagColor = tag === '[STALE DATA]'
-                    ? '#fde68a'
-                    : (['[VISIBILITY NOTE]', '[CONNECT]'].includes(tag)
-                      ? '#b495fc'
-                      : (tag === '[KILL CONFIRMED]' ? '#ffba65' : undefined));
+                  const tagSequence = message.match(/^(?:\[[^\]]+\]\s*)+/)?.[0] || '';
+                  const tags = [...tagSequence.matchAll(/\[([^\]]+)\]/g)].map(match => match[0]);
+                  const tagColor = tag => {
+                    const label = tag.toUpperCase();
+                    if (label === '[SIMULATED]' || label === '[DEMO]') return '#3a9bdb';
+                    if (label === '[REPAIR & PATCH]') return '#34d399';
+                    if (label === '[KILL]' || label === '[KILL CONFIRMED]') return '#ff4141';
+                    if (label === '[ISOLATION FAILED]') return '#ff4141';
+                    if (label === '[ISOLATE]' || label.includes('ISOLATION')) return '#fde68a';
+                    if (label === '[STALE DATA]') return '#fde68a';
+                    if (['[VISIBILITY NOTE]', '[CONNECT]'].includes(label)) return '#b495fc';
+                    return undefined;
+                  };
                   const logClass = message.startsWith('[CONNECTION] Connected to')
                     ? 'is-connected'
                     : (/^\[(?:CONNECTION ERROR|DISCONNECT)\]/.test(message)
@@ -1869,8 +2902,8 @@
                   return (
                     <div key={idx} className={`epitaph-log ${logClass}`} style={{ overflowWrap: 'anywhere', color: logColor }}>
                       {timestamp && <span className="epitaph-log-timestamp" style={{ color: '#fff' }}>{timestamp}</span>}
-                      {tag && <span className="epitaph-log-tag" style={tagColor ? { color: tagColor } : undefined}>{tag}</span>}
-                      {tag ? message.slice(tag.length) : message}
+                      {tags.map((tag, tagIndex) => <span key={tagIndex} className="epitaph-log-tag" style={tagColor(tag) ? { color: tagColor(tag) } : undefined}>{tag}{' '}</span>)}
+                      {tagSequence ? message.slice(tagSequence.length) : message}
                     </div>
                   );
                 })}
@@ -1881,7 +2914,10 @@
           {/* FIXED BOTTOM-RIGHT TOGGLES (STACKED) */}
           <div className="theme-audio-toggle-stack fixed bottom-[22px] right-[22px] z-40 flex flex-col items-center">
             <button
-              onClick={() => setIsDarkMode(!isDarkMode)}
+              onClick={() => {
+                playTapSound(SOFT_TAP_SOUND_SRC);
+                setIsDarkMode(!isDarkMode);
+              }}
               className="theme-audio-toggle w-[46px] h-[46px] bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-full shadow-lg border border-slate-700 flex items-center justify-center transition-all"
               title="Toggle Light/Dark Theme"
             >
@@ -1898,8 +2934,10 @@
               <span className="material-icons text-[22px]">{isAudioOn ? 'volume_up' : 'volume_off'}</span>
             </button>
           </div>
-          <audio className="hidden" ref={backgroundMusicRef} src={AMBIENT_MUSIC_SRC} loop={true} preload="auto" autoPlay={true} />
+          <audio className="hidden" ref={backgroundMusicRef} src={AMBIENT_MUSIC_SRC} loop={true} preload="auto" autoPlay={true} muted={true} />
           <audio className="hidden" ref={deadProcessMusicRef} src={DEAD_PROCESS_MUSIC_SRC} loop={true} preload="auto" />
+          <audio className="hidden" src={DIGITAL_TAP_SOUND_SRC} preload="auto" />
+          <audio className="hidden" src={SOFT_TAP_SOUND_SRC} preload="auto" />
         </div>
       );
     }

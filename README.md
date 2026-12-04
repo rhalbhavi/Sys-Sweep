@@ -1,5 +1,5 @@
 <div align="center">
-
+  
   <img width="1919" height="485" alt="image" src="https://github.com/user-attachments/assets/6087465a-590d-4d6e-a6a2-a75e8be0e97b" />
 
   ## A system monitoring daemon that continuously hunts rogue processes, detects memory leaks, and identifies zombies and orphans while watching your system's health and resource usage.
@@ -22,13 +22,14 @@ Monitoring stays on the user's computer. During source runs and in the current S
 
 ## Key Features
 
-### Feature 1 — Live process monitoring and health classification
+### Live process monitoring and health classification
 
 The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data. It keeps anomaly cards prominent and shows up to 24 healthy process cards, ranked by resource use.
 
+
 Recognized process metadata gives context for common desktop, development, database, container, network, and system processes. Processes with incomplete metadata are identified as such rather than being presented as known threats.
 
-### Feature 2 — Charts, filters, and process actions
+### Charts, filters, and process actions
 
 Use the CPU and memory charts, chart mode selector, process search, and category filters to explore the current snapshot. Process dialogs show identity and resource information and explain the available actions.
 
@@ -40,19 +41,24 @@ Use the CPU and memory charts, chart mode selector, process search, and category
 
 The daemon currently supports monitoring on Linux and Windows and reports when an action is unsupported or the host denies it. macOS support is future work. Review every confirmation dialog before acting on a real process.
 
-### Feature 3 — Plain-language process context
+### Plain-language process context
 
 Process cards and detail windows show recognized process roles, live CPU and memory use, process age, and parent information when available. Detail windows also explain why a process may matter and suggest a next step. System and security processes are protected from the Kill action in the interface.
 
-<img width="500" height=auto alt="image" src="https://github.com/user-attachments/assets/aa337083-5b37-4e27-9e65-77795cc437fa" />
+<div align="center">
+  <img width="919" height="465" alt="image" src="https://github.com/user-attachments/assets/bb7c7baa-a971-4075-9762-0b3dced4cfc4" />
+  <img width="610" height=auto alt="image" src="https://github.com/user-attachments/assets/aa337083-5b37-4e27-9e65-77795cc437fa" />
+</div>
 
-### Feature 4 — Epitaphs activity feed and Crypt history
+### Epitaphs activity feed and Crypt history
 
 The Epitaphs console records monitoring observations and process-action outcomes. The Crypt keeps recently terminated processes available for review, including their process details and recorded cause of death.
 
+<div align="center">
+  <img width="1248" height="316" alt="image" src="https://github.com/user-attachments/assets/1acb7daa-da30-469e-af77-3b8dead4ddd0" />
+</div>
 
-
-### Feature 5 — Interactive demo and dashboard preferences
+### Interactive demo and dashboard preferences
 
 Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan processes. It lets people explore process cards, charts, and confirmation dialogs without creating or changing host processes. The dashboard also includes light and dark themes and audio controls.
 
@@ -142,6 +148,14 @@ The app is designed for local use and does not provide a remote monitoring serve
 ### Snap Store work
 
 The `snap/` directory is a strict-confinement prototype, not a finished Store release. It currently runs as a foreground daemon command, uses CDN-loaded frontend dependencies, and requires manual connection of process interfaces in local testing. Before release, finish a graphical launcher and lifecycle, bundle browser dependencies, validate the actions under confinement, and request Store review for any required interface auto-connections. Network isolation must be verified separately under Snap confinement.
+
+### Starting Connection to the Daemon
+
+By default, the daemon is disconnected. Click the 'CONNECT' button in the topbar to start monitoring your system.
+
+<div align="center">
+  <img width="800" height=auto alt="image" src="https://github.com/user-attachments/assets/1a590e1d-4162-4c55-83f8-c632ef3f75c3" />
+</div>
 
 ----
 

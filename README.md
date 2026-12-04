@@ -106,7 +106,7 @@ Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan process
 | Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-3D78C0) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts; unavailable in the strict Snap build |
 | Snap Store | ![Snapcraft](https://img.shields.io/badge/Snapcraft-development%20release-3A9B75?logo=snapcraft&logoColor=white) | Published strict-confinement `devel` package under `snap/` |
 
-React, Babel, Chart.js, and the dashboard fonts are bundled locally under `assets/vendor/`, so the dashboard does not need a CDN connection to render. Third-party license notices are included in `assets/vendor/THIRD_PARTY_NOTICES.md`.
+React, Babel, Chart.js, and the dashboard fonts are bundled locally under `assets/vendor/`, so the dashboard does not need a CDN connection to render. Third-party license notices are summarized in the root [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with full license texts under `assets/vendor/licenses/`.
 
 ----
 
@@ -169,7 +169,7 @@ The app is designed for local use and does not provide a remote monitoring serve
 - **Process access:** `system-observe` and `process-control` are not auto-connected by default. Users can connect them manually; Store review is needed if requesting automatic connection.
 - **Network isolation:** real-process isolation is unavailable in this strict Snap build because it cannot control the host systemd manager.
 - **Before stable release:** validate monitoring and termination under confinement, complete Store review for required interfaces, and prepare publisher and listing details.
-- **Licensing:** project source uses the MIT License. Bundled third-party components retain their own licenses, listed in `assets/vendor/THIRD_PARTY_NOTICES.md`.
+- **Licensing:** project source uses the MIT License. Bundled third-party components retain their own licenses, summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Online demo
 
@@ -257,7 +257,7 @@ It was a fun process overall.
 
 ## License
 
-The Sys Sweep project source is available under the MIT License; see [LICENSE](LICENSE). Bundled third-party assets retain their own licenses, listed in [THIRD_PARTY_NOTICES.md](assets/vendor/THIRD_PARTY_NOTICES.md).
+The Sys Sweep project source is available under the MIT License; see [LICENSE](LICENSE). Bundled third-party assets retain their own licenses, summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with full license texts under `assets/vendor/licenses/`.
 
 ----
 

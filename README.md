@@ -31,7 +31,7 @@ Monitoring stays on the user's computer. During source runs and in the published
 
 The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data. It keeps anomaly cards prominent and shows up to 24 healthy process cards, ranked by resource use.
 
-Kiro helped shape how I built this feature. I used Kiro specs and steering guidance to organize monitoring requirements and anomaly-triage behavior, and development agents to refine process-catalog descriptions, user guidance, and platform-specific implementation tasks. These are development-time tools: at runtime, the Rust daemon applies local rules and reads the checked-in `daemon/process-knowledge.json` catalog. The app does not call Kiro or send process data to an AI service.
+Kiro helped shape how I built this feature. I used Kiro specs and steering guidance to organize monitoring requirements and anomaly-triage behavior, and development agents to refine process-catalog descriptions, user guidance, and platform-specific implementation tasks. At runtime, the Rust daemon applies local rules and reads the checked-in `daemon/process-knowledge.json` catalog.
 
 Recognized process metadata gives context for common desktop, development, database, container, network, and system processes. Processes with incomplete metadata are identified as such rather than being presented as known threats.
 
@@ -102,7 +102,7 @@ Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan process
 | Web | ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white) ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-dashboard-F7DF1E?logo=javascript&logoColor=black) | Dashboard structure, styling, and client logic |
 | Transpilation | ![Babel](https://img.shields.io/badge/Babel-standalone-F9DC3E?logo=babel&logoColor=black) | JSX support in the current browser build |
 | Platform support | ![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black) ![Windows](https://img.shields.io/badge/Windows-supported-0078D4?logo=windows&logoColor=white) | Shared process sampling with platform-specific process handling |
-| Development workflow | ![Kiro](https://img.shields.io/badge/Kiro-specs%20%26%20agents-7257FF) | Development-time specs, steering, and agents for requirements, process guidance, and implementation planning; not used at runtime |
+| Development workflow | ![Kiro](https://img.shields.io/badge/Kiro-specs%20%26%20agents-7257FF) | Specs, steering, agents, and hooks used to plan and build Sys Sweep |
 | Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-3D78C0) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts; unavailable in the strict Snap build |
 | Snap Store | ![Snapcraft](https://img.shields.io/badge/Snapcraft-development%20release-3A9B75?logo=snapcraft&logoColor=white) | Published strict-confinement `devel` package under `snap/` |
 
@@ -146,7 +146,7 @@ Sys Sweep/
 └── README.md               # Project guide
 ```
 
-The `.kiro/` folder contains Kiro agents, hooks, specs, and steering documents used to plan and refine development. It is not a runtime dependency. Runtime classification and process explanations use local Rust code and `daemon/process-knowledge.json`.
+The `.kiro/` folder contains Kiro agents, hooks, specs, and steering documents used to guide development. Runtime monitoring and classification use local Rust code and `daemon/process-knowledge.json`.
 
 ----
 
@@ -173,7 +173,7 @@ The app is designed for local use and does not provide a remote monitoring serve
 
 ### Online demo
 
-The GitHub Pages workflow publishes a static preview containing only the dashboard and its assets; it does not package the Rust daemon or connect to a visitor's computer. Once Pages is enabled with **Settings → Pages → Source: GitHub Actions** and the workflow completes, the simulated preview will be available at [rhalbhavi.github.io/Sys-Sweep/?demo=1](https://rhalbhavi.github.io/Sys-Sweep/?demo=1). The `demo=1` mode starts with simulated cards, hides the daemon connection control, and keeps all demo actions local to the page.
+The GitHub Pages workflow publishes a static preview containing only the dashboard and its assets; it does not package the Rust daemon or connect to a visitor's computer. Once Pages is enabled with **Settings → Pages → Source: GitHub Actions** and the workflow completes, the simulated preview will be available at [rhalbhavi.github.io/Sys-Sweep/?demo=1](https://rhalbhavi.github.io/Sys-Sweep/?demo=1). The `demo=1` mode starts with simulated cards and hides the daemon connection control. Demo process actions remain simulated in the browser.
 
 ----
 
@@ -229,7 +229,7 @@ While testing the accuracy of monitoring logic, I verified the stats against my 
 
 ### How I built it
 
-I built the monitoring daemon in Rust using `sysinfo`, with a local HTTP API that serves snapshots and process events to a React dashboard. The interface uses JavaScript, HTML, CSS, and Chart.js. Kiro helped me organize requirements and implementation through project specs, steering files, and development agents. Runtime process classification is handled locally by the daemon.
+I built the monitoring daemon in Rust using `sysinfo`, with a local HTTP API that serves snapshots and process events to a React dashboard. The interface uses JavaScript, HTML, CSS, and Chart.js. Kiro helped me organize requirements and implementation through project specs, steering files, and development agents. Runtime process classification uses local rules and the checked-in process catalog; the app does not call Kiro or send process data to an AI service.
 
 ### Challenges
 

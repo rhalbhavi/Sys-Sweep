@@ -2802,9 +2802,11 @@
                   )}
 
                   <div className={`bg-[#101018] border border-slate-800 rounded-2xl p-[14px] ${selectedProcess.type === 'dead' ? 'dead-process-cause-box text-center mb-0' : 'text-left mb-[13px]'}`}>
-                    <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[18px] text-center mb-2 border-b border-slate-800 pb-1">
-                      {selectedProcess.type === 'dead' ? 'Cause of Death:' : 'Bio:'}
-                    </h4>
+                    {selectedProcess.type === 'dead' ? (
+                      <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[18px] text-center mb-2 border-b border-slate-800 pb-1">Cause of Death:</h4>
+                    ) : (
+                      <h4 className="process-description-heading tombstone-section-heading font-epitaph text-[18px] text-left mb-2 border-b border-slate-800 pb-1">Bio:</h4>
+                    )}
                     <p className="process-description text-gray-200 text-[14px] leading-relaxed">
                       {selectedProcess.type === 'dead' ? (selectedProcess.epitaph || selectedProcess.bio) : (
                         <span>{getProcessBio(selectedProcess, false)}</span>

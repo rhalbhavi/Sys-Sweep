@@ -141,6 +141,8 @@ mod tests {
                 pid,
                 start_time_unix_secs: 1_700_000_000 + u64::from(pid),
             },
+            is_isolated: false,
+            safety_note: "Confirm the process identity and save relevant work before requesting termination.".to_owned(),
             name: format!("process-{pid}"),
             display_name: format!("process-{pid}"),
             executable_name: format!("process-{pid}"),

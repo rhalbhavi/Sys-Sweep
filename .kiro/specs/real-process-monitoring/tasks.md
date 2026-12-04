@@ -19,6 +19,10 @@
   fallback instead of guessing.
 - [x] Assign conservative process categories from executable names and
   allowlisted helper flags; use App/Worker as the broad unmatched category.
+- [x] Bundle reviewed process descriptions, categories, aliases, source URLs,
+  and safety notes locally; surface the safety note in process details.
+- [x] Add a Kiro catalog-curator agent limited to researched catalogue edits;
+  review and approve entries before shipping them.
 
 ## Local API and dashboard
 

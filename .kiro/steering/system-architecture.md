@@ -6,10 +6,12 @@ inclusion: always
 
 - The Rust daemon owns OS sampling and classification; the browser dashboard
   presents daemon-provided snapshots and must not invent process classifications.
-- Keep the stable process-role and display-name catalog, including known main,
-  window-renderer, and background-service variants, in the monitoring spec.
-  The daemon derives both values from executable names and allowlisted helper
-  flags; the dashboard renders them generically. Never send raw command-line
+- Keep reviewed process aliases, categories, role descriptions, display names,
+  source URLs, and safety notes in the daemon's bundled
+  daemon/process-knowledge.json; document the schema and review policy in the
+  monitoring spec. Keep argument-sensitive main, renderer, and background
+  service variants in daemon logic using only allowlisted flags. The dashboard
+  renders daemon-provided metadata generically. Never send raw command-line
   arguments to the dashboard. Do not claim a role description identifies the
   exact operation currently occurring.
 - Include well-known foundational OS and desktop services in that catalog,
@@ -50,3 +52,6 @@ inclusion: always
   allowlisted project source and documentation files. Neither agent may run
   shell commands or operate on monitored host processes. Live process repair
   requires a separately specified, explicitly confirmed product workflow.
+- The process catalog curator may research and propose source-backed catalogue
+  entries, but a human must review them before they ship. It may not inspect
+  live process telemetry or make changes to runtime code.

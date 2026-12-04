@@ -5,6 +5,7 @@
 
 mod classification;
 mod platform;
+mod process_catalog;
 mod server;
 
 use classification::{ClassificationTracker, ProcessClassification};
@@ -50,6 +51,7 @@ pub(crate) struct ProcessIdentity {
 pub(crate) struct ProcessSnapshot {
     pub(crate) identity: ProcessIdentity,
     pub(crate) is_isolated: bool,
+    pub(crate) safety_note: String,
     pub(crate) name: String,
     pub(crate) display_name: String,
     pub(crate) executable_name: String,
@@ -83,9 +85,19 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| process.name().to_owned());
-    let role_description = describe_process_role(&executable_name, process.name(), process.cmd());
-    let display_name = display_process_name(process.name(), &executable_name, process.cmd());
-    let category = classify_process_category(&executable_name, process.cmd()).to_owned();
+    let knowledge = process_catalog::lookup(&executable_name, process.name(), env::consts::OS);
+    let role_description = knowledge
+        .map(|entry| entry.description.clone())
+        .unwrap_or_else(|| describe_process_role(&executable_name, process.name(), process.cmd()));
+    let display_name = knowledge
+        .map(|entry| entry.display_name.clone())
+        .unwrap_or_else(|| display_process_name(process.name(), &executable_name, process.cmd()));
+    let category = knowledge
+        .map(|entry| entry.category.clone())
+        .unwrap_or_else(|| classify_process_category(&executable_name, process.cmd()).to_owned());
+    let safety_note = knowledge
+        .map(|entry| entry.safety_note.clone())
+        .unwrap_or_else(|| process_catalog::default_safety_note(&category).to_owned());
 
     ProcessSnapshot {
         identity: ProcessIdentity {
@@ -93,6 +105,7 @@ fn process_snapshot(pid: u32, process: &Process) -> ProcessSnapshot {
             start_time_unix_secs: process.start_time(),
         },
         is_isolated: crate::server::is_process_network_isolated(pid, process.start_time()),
+        safety_note,
         // Copy the borrowed name into the snapshot.
         name: process.name().to_owned(),
         display_name,
@@ -120,6 +133,11 @@ fn classify_process_category(executable_name: &str, args: &[String]) -> &'static
         .to_ascii_lowercase();
     let name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
 
+    if let Some(knowledge) =
+        process_catalog::lookup(executable_name, "", env::consts::OS)
+    {
+        return knowledge.category.as_str();
+    }
     if let Some(category) = platform::classify_process_category(name, args) {
         return category;
     }
@@ -200,6 +218,11 @@ fn describe_process_role(executable_name: &str, process_name: &str, args: &[Stri
         .to_ascii_lowercase();
     let normalized_process_name = normalized_process_name.strip_suffix(".exe").unwrap_or(&normalized_process_name);
 
+    if let Some(knowledge) =
+        process_catalog::lookup(executable_name, process_name, env::consts::OS)
+    {
+        return knowledge.description.clone();
+    }
     if let Some(description) = platform::describe_process_role(
         normalized_name,
         normalized_process_name,
@@ -391,6 +414,11 @@ fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -
         .to_ascii_lowercase();
     let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
     let normalized_os_name = os_name.to_ascii_lowercase();
+    if let Some(knowledge) =
+        process_catalog::lookup(executable_name, os_name, env::consts::OS)
+    {
+        return knowledge.display_name.clone();
+    }
     if let Some(display_name) =
         platform::display_process_name(&normalized_name, &normalized_os_name, args)
     {

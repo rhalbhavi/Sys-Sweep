@@ -1,0 +1,576 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "aliases": [
+        "systemd"
+      ],
+      "category": "System",
+      "display_name": "systemd (service manager)",
+      "description": "systemd is the Linux service manager. It starts and supervises system services and can also manage services for a logged-in user.",
+      "safety_note": "Do not terminate the system service manager. Stopping it can disrupt core services or the desktop session.",
+      "source": "https://www.freedesktop.org/software/systemd/man/262/systemd.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "systemd-journald",
+        "systemd-journal"
+      ],
+      "category": "System",
+      "display_name": "systemd-journald (system log service)",
+      "description": "systemd-journald collects and stores system and service logs, including messages from the kernel and service output.",
+      "safety_note": "Stopping this service can interrupt system logging. Check its service state and logs before considering any action.",
+      "source": "https://www.freedesktop.org/software/systemd/man/257/systemd-journald.service.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "systemd-logind"
+      ],
+      "category": "System",
+      "display_name": "systemd-logind (session manager)",
+      "description": "systemd-logind tracks user logins, sessions, and seats and coordinates related system actions.",
+      "safety_note": "Stopping this service can affect sign-ins, desktop sessions, and session power actions.",
+      "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-logind.service.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "dbus-daemon",
+        "dbus-broker",
+        "dbus-broker-launch"
+      ],
+      "category": "System",
+      "display_name": "D-Bus (system message bus)",
+      "description": "D-Bus routes local messages between applications and system or desktop services.",
+      "safety_note": "Stopping a system or session message bus can interrupt communication between dependent applications and services.",
+      "source": "https://www.freedesktop.org/wiki/Software/dbus/",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "networkmanager"
+      ],
+      "category": "Net/Web",
+      "display_name": "NetworkManager (network service)",
+      "description": "NetworkManager manages network devices and connections such as Ethernet, Wi-Fi, and VPN links.",
+      "safety_note": "Stopping it can disconnect this computer from wired, wireless, or VPN networks.",
+      "source": "https://networkmanager.dev/docs/api/latest/NetworkManager.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "systemd-resolved"
+      ],
+      "category": "Net/Web",
+      "display_name": "systemd-resolved (DNS service)",
+      "description": "systemd-resolved provides local DNS and network name resolution for applications.",
+      "safety_note": "Stopping it can interrupt name lookups and make websites or network services appear unavailable.",
+      "source": "https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "gnome-shell"
+      ],
+      "category": "System",
+      "display_name": "gnome-shell (desktop shell)",
+      "description": "GNOME Shell provides the GNOME desktop interface, including window management, workspaces, notifications, and the application overview.",
+      "safety_note": "Stopping it can interrupt or restart the graphical desktop session and may close or disrupt open work.",
+      "source": "https://gitlab.gnome.org/GNOME/gnome-shell",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "xwayland"
+      ],
+      "category": "System",
+      "display_name": "Xwayland (X11 compatibility server)",
+      "description": "Xwayland is an X server that lets applications built for the X Window System run inside a Wayland desktop session.",
+      "safety_note": "Stopping it can close or disrupt X11 applications in the current desktop session.",
+      "source": "https://wayland.freedesktop.org/docs/book/Xwayland.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "pipewire",
+        "pipewire-pulse"
+      ],
+      "category": "System",
+      "display_name": "PipeWire (audio/video service)",
+      "description": "PipeWire routes multimedia streams, including audio and video, between applications and devices.",
+      "safety_note": "Stopping it can interrupt desktop audio, video capture, and applications connected to its media streams.",
+      "source": "https://docs.pipewire.org/page_overview.html",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "wireplumber"
+      ],
+      "category": "System",
+      "display_name": "WirePlumber (PipeWire session manager)",
+      "description": "WirePlumber applies desktop policy to PipeWire devices and streams, such as selecting audio devices and routing streams.",
+      "safety_note": "Stopping it can disrupt audio and video device selection or stream routing.",
+      "source": "https://pipewire.pages.freedesktop.org/wireplumber/",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "gjs"
+      ],
+      "category": "App/Worker",
+      "display_name": "gjs (GNOME JavaScript runtime)",
+      "description": "GJS is a JavaScript runtime with GNOME library bindings. It can run GNOME applications, Shell extensions, and other scripts; the executable name alone does not identify which one.",
+      "safety_note": "Check the process details and its parent application before acting; GJS may be running a desktop extension or application component.",
+      "source": "https://gjs.guide/",
+      "platforms": [
+        "linux"
+      ]
+    },
+    {
+      "aliases": [
+        "nginx"
+      ],
+      "category": "Net/Web",
+      "display_name": "nginx (web server)",
+      "description": "nginx can serve web content and act as a reverse proxy, cache, or load balancer. Its master and worker processes have different roles.",
+      "safety_note": "Stopping an nginx process can interrupt websites or services that depend on this host. Check its configuration and managed service before acting.",
+      "source": "https://nginx.org/en/docs/beginners_guide.html"
+    },
+    {
+      "aliases": [
+        "sshd"
+      ],
+      "category": "Net/Web",
+      "display_name": "sshd (SSH server)",
+      "description": "sshd accepts secure remote login connections and starts SSH sessions.",
+      "safety_note": "Stopping the SSH server can prevent new remote logins and may interrupt remote administration.",
+      "source": "https://man.openbsd.org/sshd"
+    },
+    {
+      "aliases": [
+        "postgres",
+        "postmaster"
+      ],
+      "category": "Database",
+      "display_name": "postgres (PostgreSQL server)",
+      "description": "The PostgreSQL server manages a database cluster and handles client connections and database work.",
+      "safety_note": "Stopping a database server can interrupt applications and active transactions. Use the database service's normal shutdown procedure.",
+      "source": "https://www.postgresql.org/docs/current/app-postgres.html"
+    },
+    {
+      "aliases": [
+        "mongod",
+        "mongodb"
+      ],
+      "category": "Database",
+      "display_name": "mongod (MongoDB server)",
+      "description": "mongod is the MongoDB database server process. It stores and serves data for MongoDB clients.",
+      "safety_note": "Stopping it can interrupt connected applications. Prefer the configured service's normal shutdown procedure to protect ongoing database work.",
+      "source": "https://www.mongodb.com/docs/manual/reference/program/mongod/"
+    },
+    {
+      "aliases": [
+        "redis-server"
+      ],
+      "category": "Database",
+      "display_name": "redis-server (Redis server)",
+      "description": "redis-server accepts client connections and serves data from a Redis database instance.",
+      "safety_note": "Stopping it can interrupt dependent applications. Check persistence settings and use the configured shutdown procedure.",
+      "source": "https://redis.io/docs/latest/operate/oss_and_stack/management/"
+    },
+    {
+      "aliases": [
+        "dockerd"
+      ],
+      "category": "Container",
+      "display_name": "dockerd (Docker daemon)",
+      "description": "The Docker daemon manages Docker Engine objects and coordinates container operations through a container runtime.",
+      "safety_note": "Stopping it can disrupt Docker management and workloads on this host. Check which containers and services depend on it.",
+      "source": "https://docs.docker.com/reference/cli/dockerd/"
+    },
+    {
+      "aliases": [
+        "containerd"
+      ],
+      "category": "Container",
+      "display_name": "containerd (container runtime)",
+      "description": "containerd manages container lifecycle tasks such as image transfer, container execution, and supervision.",
+      "safety_note": "Stopping it can interrupt container workloads and software that uses it as a runtime.",
+      "source": "https://containerd.io/docs/main/"
+    },
+    {
+      "aliases": [
+        "system"
+      ],
+      "category": "System",
+      "display_name": "System (Windows kernel process)",
+      "description": "The Windows System process hosts kernel work and system threads; it is not a regular user application.",
+      "safety_note": "Do not terminate this operating-system process. It is essential to Windows operation.",
+      "source": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/finding-the-process-id",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "system idle process"
+      ],
+      "category": "System",
+      "display_name": "System Idle Process (CPU idle time)",
+      "description": "Windows uses this entry to report the time processor cores spend with no work scheduled.",
+      "safety_note": "This is a Windows accounting entry, not an application to stop.",
+      "source": "https://learn.microsoft.com/en-us/sysinternals/resources/archive/v06n01",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "registry"
+      ],
+      "category": "System",
+      "display_name": "Registry (Windows system data)",
+      "description": "Windows represents memory used to hold system registry data with this process entry.",
+      "safety_note": "Do not terminate this operating-system process; it represents core registry memory.",
+      "source": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/finding-the-process-id",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "smss"
+      ],
+      "category": "System",
+      "display_name": "smss (Session Manager)",
+      "description": "The Windows Session Manager initializes system sessions and starts essential processes during startup.",
+      "safety_note": "This is a core startup process. Do not terminate it.",
+      "source": "https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/terminal-server-startup-connection-application",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "csrss"
+      ],
+      "category": "System",
+      "display_name": "csrss (Client/Server Runtime Subsystem)",
+      "description": "CSRSS supports core Windows user-mode functions, including console handling and process or thread startup.",
+      "safety_note": "This is a critical Windows process. Do not terminate it; Windows protects it because stopping it can crash the system.",
+      "source": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/debugging-csrss",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "wininit"
+      ],
+      "category": "System",
+      "display_name": "wininit (Windows initialization)",
+      "description": "wininit starts essential Windows background services during system startup.",
+      "safety_note": "This is a core startup process. Do not terminate it.",
+      "source": "https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "services"
+      ],
+      "category": "System",
+      "display_name": "services (Service Control Manager)",
+      "description": "The Service Control Manager starts, stops, and coordinates Windows services.",
+      "safety_note": "Do not terminate it. Many Windows and application services depend on the Service Control Manager.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/services/service-control-manager",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "svchost"
+      ],
+      "category": "System",
+      "display_name": "svchost (Windows service host)",
+      "description": "Svchost hosts one or more Windows services. The service group and exact role depend on its configuration and command line.",
+      "safety_note": "Do not terminate based on this process name alone; doing so can stop multiple Windows services.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/services/service-programs",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "winlogon"
+      ],
+      "category": "System",
+      "display_name": "winlogon (Windows sign-in)",
+      "description": "Winlogon coordinates sign-in and secure desktop interactions.",
+      "safety_note": "This is a core sign-in process. Do not terminate it.",
+      "source": "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/interactive-logon-do-not-require-ctrl-alt-del",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "lsass"
+      ],
+      "category": "Security",
+      "display_name": "lsass (Local Security Authority)",
+      "description": "The Local Security Authority process enforces local security policy and supports sign-in and authentication.",
+      "safety_note": "Do not terminate or isolate this security process. Stopping it can disrupt sign-in and security functions.",
+      "source": "https://learn.microsoft.com/en-us/windows-server/security/windows-authentication/credentials-processes-in-windows-authentication",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "msmpeng",
+        "antimalware service executable"
+      ],
+      "category": "Security",
+      "display_name": "MsMpEng (Microsoft Defender Antivirus)",
+      "description": "MsMpEng is the Microsoft Defender Antivirus service process. Its work can include real-time protection and malware scanning.",
+      "safety_note": "Do not terminate or isolate antivirus protection. If resource use is high, check Defender's performance guidance and scan activity.",
+      "source": "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-performance-issues",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "mssense"
+      ],
+      "category": "Security",
+      "display_name": "MsSense (Defender for Endpoint)",
+      "description": "MsSense is a Microsoft Defender for Endpoint sensor process used for security monitoring and threat detection.",
+      "safety_note": "Do not terminate or isolate endpoint protection. Its availability may be required by your organization's security policy.",
+      "source": "https://learn.microsoft.com/en-us/defender-endpoint/streamlined-device-connectivity-urls-gov",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "dwm"
+      ],
+      "category": "System",
+      "display_name": "dwm (Desktop Window Manager)",
+      "description": "Desktop Window Manager composes application windows and draws the Windows desktop.",
+      "safety_note": "Avoid terminating it; doing so can interrupt desktop composition and visible windows.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/dwm/dwm-overview",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "explorer"
+      ],
+      "category": "System",
+      "display_name": "explorer (Windows desktop shell)",
+      "description": "Windows Explorer provides the desktop shell and file-browsing interface, including the taskbar and desktop.",
+      "safety_note": "Stopping it can remove the taskbar and desktop shell until it restarts. Save work and close file operations first.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/shell/developing-with-windows-explorer",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "wmiprvse"
+      ],
+      "category": "System",
+      "display_name": "WmiPrvSE (WMI Provider Host)",
+      "description": "WMI Provider Host runs Windows Management Instrumentation providers used by system and management tools. Multiple instances can host different providers.",
+      "safety_note": "Before acting, identify the hosted provider or service; management tools and Windows components may depend on this instance.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/wmisdk/provider-hosting-and-security",
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "aliases": [
+        "securityhealthservice"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "Security",
+      "display_name": "SecurityHealthService (Windows Security)",
+      "description": "Windows Security service reports health and status for built-in security features.",
+      "safety_note": "Avoid stopping Windows Security components; doing so can hide protection status or affect security features.",
+      "source": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/windows-defender-security-center/windows-defender-security-center"
+    },
+    {
+      "aliases": [
+        "securityhealthsystray"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "Security",
+      "display_name": "SecurityHealthSystray (Windows Security notifications)",
+      "description": "Windows Security notification process shows security status and alerts in the notification area.",
+      "safety_note": "Stopping it may hide security notifications. Check Windows Security directly before taking action.",
+      "source": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/windows-defender-security-center/windows-defender-security-center"
+    },
+    {
+      "aliases": [
+        "smartscreen"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "Security",
+      "display_name": "smartscreen (Microsoft Defender SmartScreen)",
+      "description": "Microsoft Defender SmartScreen helps check apps, files, and websites against reputation-based security signals.",
+      "safety_note": "Do not disable or terminate reputation-based protection as a first response to resource use.",
+      "source": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/"
+    },
+    {
+      "aliases": [
+        "fontdrvhost"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "fontdrvhost (Windows font processing)",
+      "description": "Windows font driver host supports font processing used to display text in applications and the desktop.",
+      "safety_note": "Avoid terminating this operating-system component; it may affect text rendering or dependent desktop processes.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/gdi/about-fonts"
+    },
+    {
+      "aliases": [
+        "audiodg"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "audiodg (Windows audio engine)",
+      "description": "Windows Audio Device Graph process hosts audio engine work and audio effects for applications and devices.",
+      "safety_note": "Stopping it can interrupt active audio playback, recording, or audio effects.",
+      "source": "https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-audio-architecture"
+    },
+    {
+      "aliases": [
+        "conhost"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "conhost (console host)",
+      "description": "Console Window Host supports command-line applications and their console sessions.",
+      "safety_note": "Check its parent process first; stopping it can close a terminal or interrupt a command-line task.",
+      "source": "https://learn.microsoft.com/en-us/windows/console/definitions"
+    },
+    {
+      "aliases": [
+        "runtimebroker"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "RuntimeBroker (Windows app broker)",
+      "description": "Runtime Broker helps manage permissions and capabilities used by some Windows applications.",
+      "safety_note": "Avoid terminating it based on name alone; Windows apps may rely on it for permission checks.",
+      "source": "https://learn.microsoft.com/en-us/windows/apps/get-started/windows-features-for-uwp"
+    },
+    {
+      "aliases": [
+        "searchindexer"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "SearchIndexer (Windows Search)",
+      "description": "Windows Search Indexer builds and maintains an index that helps search find files and other content faster.",
+      "safety_note": "Stopping it can pause indexing and make searches less complete until the service resumes.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/search/-search-3x-wds-overview"
+    },
+    {
+      "aliases": [
+        "spoolsv"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "spoolsv (Print Spooler)",
+      "description": "Print Spooler queues print jobs and coordinates printing with printers and print drivers.",
+      "safety_note": "Stopping it can pause or interrupt queued print jobs and printer access.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/printdocs/print-spooler"
+    },
+    {
+      "aliases": [
+        "sihost"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "sihost (Shell Infrastructure Host)",
+      "description": "Shell Infrastructure Host supports parts of the Windows desktop shell and user interface.",
+      "safety_note": "Avoid terminating it; doing so may disrupt desktop shell features or the signed-in session.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/shell/shell-overview"
+    },
+    {
+      "aliases": [
+        "taskhostw"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "System",
+      "display_name": "taskhostw (Windows task host)",
+      "description": "Task Host runs Windows tasks and components that use background DLL-based services.",
+      "safety_note": "Check the parent and related service before acting; stopping it may interrupt a scheduled or background task.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-start-page"
+    },
+    {
+      "aliases": [
+        "lsaiso"
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "category": "Security",
+      "display_name": "LSAIso (LSA Isolated process)",
+      "description": "LSAIso runs as an isolated user-mode process and communicates with LSASS to protect sensitive security secrets.",
+      "safety_note": "Do not terminate or isolate this security process. It supports protected credential handling and Windows warns that interference can destabilize the system.",
+      "source": "https://learn.microsoft.com/en-us/windows/win32/procthread/isolated-user-mode--ium--processes"
+    }
+  ]
+}

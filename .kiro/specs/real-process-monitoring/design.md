@@ -54,6 +54,21 @@ can contain private values. The dashboard should render the daemon-provided
 role text and display name without embedding a process-role catalog in
 `index.html`.
 
+The runtime knowledge base is bundled in daemon/process-knowledge.json and
+loaded locally by daemon/src/process_catalog.rs. Each reviewed entry stores
+executable aliases, category, display name, stable role description, a
+process-specific safety note, and a first-party or upstream documentation URL.
+The daemon provides a conservative category-level safety note for recognized
+processes without a specific entry. Catalog lookup uses local executable and
+OS-reported names; it does not transmit telemetry or raw command-line
+arguments. Argument-sensitive Electron roles continue to use the existing
+allowlisted helper flags.
+
+The Kiro process-catalog-curator agent may research and draft edits to the
+JSON catalogue only. A human reviews source quality, descriptions, categories,
+and safety guidance before shipping changes. The agent does not run in the
+daemon or receive host process events.
+
 Initial catalog entries:
 
 | Executable and recognized arguments | Card display name | Stable role description |

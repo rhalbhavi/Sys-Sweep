@@ -481,6 +481,7 @@
         osName,
         executableName,
         roleDescription: process.role_description || 'Role unknown from available process metadata.',
+        safetyNote: process.safety_note || '',
         category: process.category || 'App/Worker',
         type: typeByClassification[process.classification] || 'healthy',
         isIsolated: Boolean(process.is_isolated),
@@ -584,13 +585,14 @@
         };
       }
 
+      const cpuAxisMax = getCpuAxisMax(processes);
       const maxMemoryValue = processes.reduce((maximum, process) => Math.max(maximum, process.mem), 0);
       const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
       const identityOf = process => process.identityKey || process.id;
       const stableProcesses = [...processes].sort((left, right) => identityOf(left).localeCompare(identityOf(right)));
       const rankedProcesses = [...processes].sort((left, right) => {
-        const leftUsage = Math.max(Math.min(left.cpu, 100) / 100, left.mem / maxMemory);
-        const rightUsage = Math.max(Math.min(right.cpu, 100) / 100, right.mem / maxMemory);
+        const leftUsage = Math.max(left.cpu / cpuAxisMax, left.mem / maxMemory);
+        const rightUsage = Math.max(right.cpu / cpuAxisMax, right.mem / maxMemory);
         return rightUsage - leftUsage || right.cpu - left.cpu || right.mem - left.mem;
       });
       return {
@@ -642,8 +644,31 @@
       };
     }
 
+    function getCpuAxisMax(processes) {
+      const highestCpu = processes.reduce((maximum, process) => Math.max(maximum, Number(process.cpu) || 0), 0);
+      if (highestCpu <= 100) return 100;
+
+      const rawStep = highestCpu / 5;
+      const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+      const fraction = rawStep / magnitude;
+      const step = (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * magnitude;
+      return Math.ceil(highestCpu / step) * step;
+    }
+
+    function getCpuAxisTicks(max) {
+      const rawStep = max / 5;
+      const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+      const fraction = rawStep / magnitude;
+      const step = (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * magnitude;
+      const ticks = [];
+      for (let tick = 0; tick < max; tick += step) ticks.push(tick);
+      if (ticks[ticks.length - 1] !== max) ticks.push(max);
+      return ticks;
+    }
+
     function buildProcessChartOptions(mode, processes, isDarkMode = true) {
       const textColor = isDarkMode ? '#cbd5e1' : '#334155';
+      const cpuAxisMax = getCpuAxisMax(processes);
       const maxMemoryValue = processes.reduce((maximum, process) => Math.max(maximum, process.mem), 0);
       const maxMemory = Math.max(100, Math.ceil(maxMemoryValue / 50) * 50);
       const axisFont = {
@@ -758,7 +783,7 @@
                 type: 'linear',
                 position: 'bottom',
                 min: 0,
-                max: 100,
+                max: cpuAxisMax,
                 display: false,
                 grid: { display: false },
                 ticks: { ...axisStyle.ticks, display: false },
@@ -780,8 +805,8 @@
               x: {
                 ...axisStyle,
                 min: 0,
-                max: 100,
-                title: { display: true, text: 'CPU (%)', color: textColor, font: axisFont }
+                max: cpuAxisMax,
+                title: { display: true, text: 'CPU %', color: textColor, font: axisFont }
               },
               y: {
                 ...axisStyle,
@@ -1628,10 +1653,12 @@
           setDemoProcesses(previous => previous.map(process => (process.identityKey || process.id) === identity
             ? { ...process, isIsolated: nextIsolatedState }
             : process));
+          setSelectedProcess(previous => previous && (previous.identityKey || previous.id) === identity
+            ? { ...previous, isIsolated: nextIsolatedState }
+            : previous);
           addLog(nextIsolatedState
-            ? `[SIMULATED] [ISOLATE] ${getProcessIdLabel(proc)} (${proc.name}) network access blocked in the demo. CPU and memory are unchanged; no sandbox or host process was changed.`
-            : `[SIMULATED] [ISOLATE] Network access restored for ${getProcessIdLabel(proc)} (${proc.name}) in the demo. No host process was changed.`);
-          setSelectedProcess(null);
+            ? `[SIMULATED] [ISOLATE] ${getProcessIdLabel(proc)} (${proc.name}): IPv4/IPv6 network access blocked for this demo process. It remains running; CPU and memory are unchanged. No sandbox or host process was changed.`
+            : `[SIMULATED] [ISOLATE] ${getProcessIdLabel(proc)} (${proc.name}): simulated IPv4/IPv6 network block released. The demo process remains running; no host process was changed.`);
           return;
         }
         const identity = proc.identityKey || proc.id;
@@ -1821,10 +1848,11 @@
           .map(process => ({ process, isLeaving: leavingProcessKeys.includes(process.identityKey || process.id) }))
       ];
       const isAllFilterSelected = filterCategories.includes('ALL') && processCategoryFilters.length === 0;
+      const chartCpuMax = getCpuAxisMax(activeProcesses);
       const chartMemoryMax = Math.max(100, Math.ceil(activeProcesses.reduce((maximum, process) => Math.max(maximum, process.mem), 0) / 50) * 50);
       const chartRankedProcesses = [...activeProcesses].sort((left, right) => {
-        const leftUsage = Math.max(Math.min(left.cpu, 100) / 100, left.mem / chartMemoryMax);
-        const rightUsage = Math.max(Math.min(right.cpu, 100) / 100, right.mem / chartMemoryMax);
+        const leftUsage = Math.max(left.cpu / chartCpuMax, left.mem / chartMemoryMax);
+        const rightUsage = Math.max(right.cpu / chartCpuMax, right.mem / chartMemoryMax);
         return rightUsage - leftUsage || right.cpu - left.cpu || right.mem - left.mem;
       });
       const highestCpuProcess = [...activeProcesses].sort((left, right) => right.cpu - left.cpu || right.mem - left.mem)[0] || null;
@@ -1836,7 +1864,7 @@
       const memoryAxisTicks = [];
       for (let tick = 0; tick < chartMemoryMax; tick += memoryTickStep) memoryAxisTicks.push(tick);
       if (memoryAxisTicks[memoryAxisTicks.length - 1] !== chartMemoryMax) memoryAxisTicks.push(chartMemoryMax);
-      const cpuAxisTicks = [0, 20, 40, 60, 80, 100];
+      const cpuAxisTicks = getCpuAxisTicks(chartCpuMax);
       const isGroupedBarChart = chartMode === 'grouped_bar';
       const chartCanvasHeight = isGroupedBarChart
         ? Math.max(114, activeProcesses.length * 38.5)
@@ -2257,7 +2285,7 @@
                 {processCardsToRender.map(({ process: proc, isLeaving }) => {
                   const meta = TYPE_META[proc.type] || TYPE_META.healthy;
                   const cpuColor = getResourceColor(proc.cpu);
-                  const cpuFill = Math.min(100, Math.max(0, proc.cpu));
+                  const cpuFill = Math.min(100, Math.max(0, proc.cpu / chartCpuMax * 100));
                   const memoryFill = Math.min(100, (proc.mem / 500) * 100);
                   const memoryColor = getResourceColor(memoryFill);
 
@@ -2315,8 +2343,8 @@
                                 <span>CPU</span>
                                 <span>{proc.cpu.toFixed(2)}%</span>
                               </div>
-                              <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden">
-                              <div className="progress-fill h-full" style={{ backgroundColor: cpuColor, width: `${cpuFill}%` }}></div>
+                              <div className="process-resource-bar w-full bg-slate-800 rounded-full overflow-hidden" title={`CPU usage: ${proc.cpu.toFixed(2)}%. 100% means one core is fully used; the meter is scaled to the chart range of ${chartCpuMax}%.`}>
+                                <div className="progress-fill h-full" style={{ backgroundColor: cpuColor, width: `${cpuFill}%` }}></div>
                               </div>
                             </div>
 
@@ -2402,6 +2430,10 @@
                       </div>
                     </div>
                   )}
+                  <p className="process-cpu-convention-note">
+                    <span>A CPU core is one processing unit inside your processor. Using one core fully counts as 100%.</span>
+                    <span>So, a process using multiple cores can exceed 100%.</span>
+                  </p>
                   {!isGroupedBarChart && chartLoadError ? (
                     <p className="process-chart-error" role="alert">{chartLoadError}</p>
                   ) : (
@@ -2444,7 +2476,7 @@
                             >
                               {chartRankedProcesses.map((process, index) => {
                                 const colors = getProcessBarColors(process);
-                                const cpuWidth = Math.min(100, Math.max(0, process.cpu));
+                                const cpuWidth = Math.min(100, Math.max(0, process.cpu / chartCpuMax * 100));
                                 const memoryWidth = Math.min(100, Math.max(0, process.mem / chartMemoryMax * 100));
                                 return (
                                   <g
@@ -2523,7 +2555,7 @@
                                 <span
                                   key={tick}
                                   className={`process-chart-axis-tick ${index === 0 ? 'is-first' : ''} ${index === cpuAxisTicks.length - 1 ? 'is-last' : ''}`}
-                                  style={{ left: `${index * 20}%` }}
+                                  style={{ left: `${tick / chartCpuMax * 100}%` }}
                                 >
                                   {tick}
                                 </span>
@@ -2749,6 +2781,12 @@
                           ) : selectedProcessGuidance?.recommendedAction}
                         </p>
                       </section>
+                      {selectedProcess.safetyNote && (
+                        <section className="process-guidance-section" style={{ gridColumn: '1 / -1' }}>
+                          <h4 className="process-guidance-heading tombstone-section-heading font-epitaph mb-1">Safety note</h4>
+                          <p className="process-guidance-copy text-gray-200 leading-relaxed">{selectedProcess.safetyNote}</p>
+                        </section>
+                      )}
                     </div>
                   )}
 

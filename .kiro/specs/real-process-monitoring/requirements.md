@@ -48,6 +48,10 @@ identifies the exact operation currently being performed. For unmatched or
 inaccessible metadata, it SHALL report that the role is unknown and use the
 operating-system process name as its display name.
 
+2.5a. THE SYSTEM SHALL provide a local safety note for each process, using a
+reviewed process-specific note where available and a category-level fallback
+otherwise. The dashboard SHALL show the note in process details.
+
 2.6. THE SYSTEM SHALL assign process categories using conservative executable
 and allowlisted helper-flag rules. Categories SHALL be limited to Security,
 App/Worker, Database, Container, Net/Web, and System. Unmatched executables

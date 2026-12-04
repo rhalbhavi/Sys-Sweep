@@ -129,14 +129,13 @@ The app is designed for local use and does not provide a remote monitoring serve
 
 ### Snap Store work
 
-The `sys-sweep` Snap is configured for strict confinement and is registered to the project owner's Snapcraft account. It is still a development build and needs release validation before stable publication.
-
-- The desktop launcher starts the daemon and opens the local dashboard in the default browser. Dashboard dependencies are bundled with the package.
-- GitHub Actions builds a Snap artifact for pushes and pull requests targeting `main`; it does not publish the package or update installed copies.
-- Process monitoring and termination interfaces require manual connection during local testing and Store review before release.
-- Real-process network isolation is unavailable in this strict Snap build because it cannot control the host systemd manager.
-- Before stable publication, validate monitoring and termination under confinement, complete Store review for required interfaces, and prepare publisher and listing details.
-- The project source uses the MIT License. Bundled third-party components retain their own licenses, listed in `assets/vendor/THIRD_PARTY_NOTICES.md`.
+- **Package:** Sys Sweep is published on the Snap Store as `sys-sweep` with `grade: devel` for development releases. It will move to `grade: stable` after the remaining changes, confinement checks, and Store review are complete.
+- **Launcher:** starts the daemon and opens the local dashboard in the default browser. Dashboard dependencies are bundled with the package.
+- **GitHub Actions:** builds a Snap artifact for pushes and pull requests targeting `main`; it does not publish the package or update installed copies.
+- **Process access:** monitoring and termination interfaces require manual connection during local testing and Store review before release.
+- **Network isolation:** real-process isolation is unavailable in this strict Snap build because it cannot control the host systemd manager.
+- **Before stable release:** validate monitoring and termination under confinement, complete Store review for required interfaces, and prepare publisher and listing details.
+- **Licensing:** project source uses the MIT License. Bundled third-party components retain their own licenses, listed in `assets/vendor/THIRD_PARTY_NOTICES.md`.
 
 ----
 

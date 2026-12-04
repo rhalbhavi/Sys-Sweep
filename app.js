@@ -2042,7 +2042,7 @@
             </div>
           )}
 
-          {showIsolationConfirmation && selectedProcess && !selectedProcess.isDemo && (
+          {showIsolationConfirmation && selectedProcess && (
             <div
               className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-[14px]"
               onClick={() => setShowIsolationConfirmation(false)}
@@ -2055,10 +2055,20 @@
                 onClick={event => event.stopPropagation()}
               >
                 <h2 id="isolation-confirmation-title" className="font-heading font-bold text-[18px] text-white mb-3">
-                  {selectedProcess.isIsolated ? 'Release network isolation?' : 'Isolate process network access?'}
+                  {selectedProcess.isDemo
+                    ? selectedProcess.isIsolated ? 'Release demo network block?' : 'Isolate this demo process?'
+                    : selectedProcess.isIsolated ? 'Release network isolation?' : 'Isolate process network access?'}
                 </h2>
                 <div className="isolation-explanation text-left text-gray-200 mb-6">
-                  {selectedProcess.isIsolated ? <>
+                  {selectedProcess.isDemo ? <>
+                    {selectedProcess.isIsolated
+                      ? <p><strong className="isolation-what">What will happen:</strong> Sys Sweep will remove this simulated network block. The demo process will keep running, and no host process or network setting will change.</p>
+                      : <>
+                        <p><strong className="isolation-what">What will happen:</strong> Sys Sweep will mark this demo process as isolated and show a simulated IPv4/IPv6 network block. The demo process keeps running.</p>
+                        <p><strong className="isolation-effects">Possible effects:</strong> The card will show its isolated state until you release the block or reset the demo. Its CPU and memory values will continue updating.</p>
+                        <p><strong className="isolation-impact">System impact:</strong> None. This is only a demo; the next prompt accepts a demo-only value. No real system password is used or sent, no sandbox is created, and no host process or network setting is changed.</p>
+                      </>}
+                  </> : selectedProcess.isIsolated ? <>
                     <p><strong className="isolation-what">What will happen:</strong> Sys Sweep removes the temporary network block and returns this process to its previous systemd group.</p>
                     <p>IPv4 and IPv6 network access will be allowed again. This needs administrator authorization.</p>
                   </> : <>
@@ -2070,18 +2080,22 @@
                 <div className="flex justify-center gap-3">
                   <button
                     onClick={() => {
-                      void handleIsolate(selectedProcess);
                       setShowIsolationConfirmation(false);
+                      if (selectedProcess.isDemo && !selectedProcess.isIsolated) {
+                        setShowDemoAuthorization(true);
+                      } else {
+                        void handleIsolate(selectedProcess);
+                      }
                     }}
                     className="process-action-button bg-blue-800 hover:bg-blue-700 text-white px-[22px] py-[6px] rounded-lg"
                   >
-                    {selectedProcess.isIsolated ? 'RELEASE' : 'ISOLATE'}
+                    {selectedProcess.isDemo ? 'YES' : selectedProcess.isIsolated ? 'RELEASE' : 'ISOLATE'}
                   </button>
                   <button
                     onClick={() => setShowIsolationConfirmation(false)}
                     className="process-action-button bg-slate-700 hover:bg-slate-600 text-white px-[22px] py-[6px] rounded-lg"
                   >
-                    CANCEL
+                    {selectedProcess.isDemo ? 'NO' : 'CANCEL'}
                   </button>
                 </div>
               </div>
@@ -2831,11 +2845,7 @@
                       )}
 
                       {(!selectedProcessHasProtectedActions || selectedProcess.isIsolated) && <button
-                        onClick={() => selectedProcess.isDemo
-                          ? selectedProcess.isIsolated
-                            ? handleIsolate(selectedProcess)
-                            : setShowDemoAuthorization(true)
-                          : setShowIsolationConfirmation(true)}
+                        onClick={() => setShowIsolationConfirmation(true)}
                         disabled={!selectedIsolationSupported}
                         title={selectedIsolationSupported
                           ? (selectedProcess.isDemo ? undefined : 'Linux systemd network filtering; requires administrator authorization and cgroup BPF support.')

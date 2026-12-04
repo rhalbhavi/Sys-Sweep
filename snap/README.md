@@ -39,7 +39,7 @@ foreground command with Ctrl+C and uninstall the local Snap when finished.
 ## Current limits
 
 - The package deliberately has no auto-starting system service. This keeps the
-  prototype from sampling continuously at boot while the app lifecycle is
+  development build from sampling continuously at boot while the app lifecycle is
   still being designed.
 - `system-observe` and `process-control` are manually connected for local
   testing. They are sensitive interfaces that are not generally auto-connected;
@@ -49,9 +49,11 @@ foreground command with Ctrl+C and uninstall the local Snap when finished.
   notices are included in `assets/vendor/THIRD_PARTY_NOTICES.md`.
 - Real-process network isolation is disabled in this strict Snap build. The
   Linux backend requires control of the host systemd manager, which strict
-  confinement does not grant. Demo isolation remains simulated. The daemon
-  rejects real isolation requests from a Snap process instead of reporting a
-  simulated success.
+  confinement does not grant. Demo isolation opens a Yes/No confirmation and
+  demo-only authorization prompt, then updates the simulated card and event
+  log without using a real password or changing host processes or network
+  settings. The daemon rejects real isolation requests from a Snap process
+  instead of reporting a simulated success.
 - The workflow at `.github/workflows/build-snap.yml` creates a downloadable
   build artifact on pushes and pull requests to `main`; it does not publish a
   Snap or update installed copies.

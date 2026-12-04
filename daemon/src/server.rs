@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
-use sysinfo::{Pid, Signal, System};
+use sysinfo::{Pid, System};
 
 const DEFAULT_PORT: u16 = 8765;
 const DEFAULT_HEALTHY_LIMIT: usize = 24;
@@ -201,7 +201,7 @@ fn serve_terminate(stream: &mut TcpStream, state: &SharedState, query: &str) -> 
     if format!("{:?}", process.status()).eq_ignore_ascii_case("zombie") {
         return action_error(stream, 409, "process_exited", "The process has already stopped and is waiting for its parent to reap it.");
     }
-    match process.kill_with(Signal::Term) {
+    match crate::platform::request_termination(process) {
         None => return action_error(stream, 501, "termination_unsupported", "This operating system does not support the requested termination signal."),
         Some(false) => return action_error(stream, 403, "termination_denied", "The operating system denied the termination request."),
         Some(true) => {}

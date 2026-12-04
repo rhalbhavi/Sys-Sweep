@@ -4,6 +4,7 @@
 // Run on the host for host-wide monitoring. In a container, it sees only the visible process namespace.
 
 mod classification;
+mod platform;
 mod server;
 
 use classification::{ClassificationTracker, ProcessClassification};
@@ -119,6 +120,10 @@ fn classify_process_category(executable_name: &str, args: &[String]) -> &'static
         .to_ascii_lowercase();
     let name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
 
+    if let Some(category) = platform::classify_process_category(name, args) {
+        return category;
+    }
+
     if matches!(name,
         "polkitd" | "gnome-keyring-daemon" | "sudo" | "su" | "auditd" | "fail2ban-server" | "clamd" |
         "freshclam" | "ufw" | "firewalld" | "apparmor_parser" | "usbguard-daemon"
@@ -194,6 +199,14 @@ fn describe_process_role(executable_name: &str, process_name: &str, args: &[Stri
         .unwrap_or(process_name)
         .to_ascii_lowercase();
     let normalized_process_name = normalized_process_name.strip_suffix(".exe").unwrap_or(&normalized_process_name);
+
+    if let Some(description) = platform::describe_process_role(
+        normalized_name,
+        normalized_process_name,
+        args,
+    ) {
+        return description;
+    }
     let is_agy_command = args.iter().any(|arg| {
         arg.rsplit(['/', '\\'])
             .next()
@@ -378,6 +391,11 @@ fn display_process_name(os_name: &str, executable_name: &str, args: &[String]) -
         .to_ascii_lowercase();
     let normalized_name = normalized_name.strip_suffix(".exe").unwrap_or(&normalized_name);
     let normalized_os_name = os_name.to_ascii_lowercase();
+    if let Some(display_name) =
+        platform::display_process_name(&normalized_name, &normalized_os_name, args)
+    {
+        return display_name;
+    }
     let is_agy_command = args.iter().any(|arg| {
         arg.rsplit(['/', '\\'])
             .next()

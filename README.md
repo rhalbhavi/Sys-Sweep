@@ -12,9 +12,9 @@
 
 ## Overview
 
-Sys Sweep is a Linux desktop process monitor with a browser-based dashboard. A local Rust daemon samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs.
+Sys Sweep is a Linux and Windows desktop process monitor with a browser-based dashboard. A local Rust daemon samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs. macOS support is planned for future work and is not implemented yet.
 
-The dashboard is served locally at `http://127.0.0.1:8765/`. The monitor API is bound to loopback and rejects non-local requests. Sys Sweep is an experimental project: process termination and network isolation can affect running applications, and network isolation depends on host Linux and systemd capabilities.
+The dashboard is served locally at `http://127.0.0.1:8765/`. The monitor API is bound to loopback and rejects non-local requests. Sys Sweep is an experimental project: process termination can affect running applications. Network isolation is currently Linux-only and depends on systemd and cgroup BPF capabilities.
 
 ----
 
@@ -22,7 +22,7 @@ The dashboard is served locally at `http://127.0.0.1:8765/`. The monitor API is 
 
 ### Feature 1 — Live process monitoring and health classification
 
-The Rust daemon samples process identity, CPU and memory use, parent relationships, and uptime. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data.
+The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data.
 
 Recognized process metadata gives context for common desktop, development, database, container, network, and system processes. Processes with incomplete metadata are identified as such rather than being presented as known threats.
 
@@ -33,13 +33,13 @@ Orphan process pop-up screenshot
 
 Use the CPU and memory charts, chart mode selector, process search, and category filters to explore the current snapshot. Process dialogs show identity and resource information and explain the available actions.
 
-- **Kill** requests normal process termination after confirmation. Protected system and security processes cannot be killed through the dashboard.
+- **Kill** requests process termination after confirmation. Linux uses a termination signal; Windows uses the operating system's process termination API. Protected system and security processes cannot be killed through the dashboard.
 - **Kill all** offers a separate confirmation for related processes of the same application.
-- **Isolate** attempts to move a Linux process into a temporary systemd scope with IPv4 and IPv6 network blocking. It requires host authorization and compatible systemd and cgroup BPF support; existing connections and Unix-domain sockets are not blocked.
+- **Isolate** is currently Linux-only. It attempts to move a process into a temporary systemd scope with IPv4 and IPv6 network blocking. It requires host authorization and compatible systemd and cgroup BPF support; existing connections and Unix-domain sockets are not blocked.
 - **Repair & Patch** provides a guided action flow; it does not automatically rewrite arbitrary application files.
 - **Demo mode** uses simulated processes and outcomes so the interface can be explored without targeting real process identities.
 
-The daemon supports Linux and reports when an action is unsupported or the host denies it. Review every confirmation dialog before acting on a real process.
+The daemon currently supports monitoring on Linux and Windows and reports when an action is unsupported or the host denies it. macOS support is future work. Review every confirmation dialog before acting on a real process.
 
 ----
 
@@ -54,7 +54,8 @@ The daemon supports Linux and reports when an action is unsupported or the host 
 | Charts | ![Chart.js](https://img.shields.io/badge/Chart.js-4.4.7-FF6384?logo=chartdotjs&logoColor=white) | CPU and memory visualizations |
 | Web | ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white) ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-dashboard-F7DF1E?logo=javascript&logoColor=black) | Dashboard structure, styling, and client logic |
 | Transpilation | ![Babel](https://img.shields.io/badge/Babel-standalone-F9DC3E?logo=babel&logoColor=black) | JSX support in the current browser build |
-| Linux actions | ![Linux](https://img.shields.io/badge/Linux-process%20control-FCC624?logo=linux&logoColor=black) ![systemd](https://img.shields.io/badge/systemd-network%20isolation-333333) | Process termination and experimental systemd-scope isolation |
+| Platform support | ![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black) ![Windows](https://img.shields.io/badge/Windows-supported-0078D4?logo=windows&logoColor=white) | Shared process sampling with platform-specific process handling |
+| Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-333333) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts |
 | Packaging prototype | ![Snapcraft](https://img.shields.io/badge/Snapcraft-prototype-82BEA0?logo=snapcraft&logoColor=white) | Strict-confinement packaging experiment under `snap/` |
 
 The current browser page loads React, Babel, Chart.js, and fonts from CDN URLs. It therefore needs network access for those dependencies. Bundle them locally before presenting the app as an offline-ready release.
@@ -72,7 +73,11 @@ Sys Sweep/
 ├── daemon/
 │   ├── Cargo.toml          # Rust package and dependencies
 │   ├── Cargo.lock          # Locked Rust dependency versions
-│   └── src/                # Monitoring, classification, and local HTTP server
+│   └── src/
+│       ├── platform/       # Linux, Windows, and unsupported-platform behavior
+│       ├── classification.rs # Shared process anomaly tracking
+│       ├── main.rs         # Shared cross-platform process sampling
+│       └── server.rs       # Loopback HTTP API and Linux isolation
 ├── snap/
 │   ├── snapcraft.yaml      # Strict-confinement packaging prototype
 │   └── README.md           # Prototype build and limitation notes
@@ -92,7 +97,9 @@ The `.kiro/` folder is part of the hackathon project source and documents the Ki
 
 ### Run from source
 
-Requirements: Linux, Rust and Cargo, and a modern browser. The launcher builds the daemon, starts it, waits for its local dashboard endpoint, then opens the page:
+Requirements: Linux or Windows, Rust and Cargo, and a modern browser.
+
+On Linux, the launcher builds the daemon, starts it, waits for its local dashboard endpoint, then opens the page:
 
 ```sh
 ./launch-sys-sweep.sh
@@ -100,14 +107,22 @@ Requirements: Linux, Rust and Cargo, and a modern browser. The launcher builds t
 
 Open `http://127.0.0.1:8765/` if the browser does not open automatically. The launcher keeps the daemon attached to its session; closing the launcher stops it.
 
+On Windows, run the daemon from the repository root with PowerShell:
+
+```powershell
+cargo run --manifest-path .\daemon\Cargo.toml
+```
+
+Then open `http://127.0.0.1:8765/`. Windows process monitoring and confirmed termination are implemented; network isolation remains Linux-only.
+
 ### Local architecture
 
-1. The Rust daemon samples process data on a background thread.
+1. The Rust daemon samples process data on a background thread using the shared cross-platform `sysinfo` collector.
 2. The daemon binds its HTTP server to `127.0.0.1:8765` and serves the dashboard, snapshot API, and live event stream.
 3. The browser renders cards, counts, filters, and charts from the local snapshots. Demo mode is generated in the dashboard and does not create host processes.
-4. Confirmed process actions are sent to the local daemon, which checks the selected PID and start time against the latest snapshot before acting.
+4. Confirmed process actions are sent to the local daemon, which checks the selected PID and start time against the latest snapshot before acting. Platform-specific modules handle Linux signals and Windows process termination.
 
-The app is designed for local use and does not provide a remote monitoring server. Process control and network isolation may require administrator authorization, and their success depends on host policy and capabilities.
+The app is designed for local use and does not provide a remote monitoring server. Process control and Linux network isolation may require administrator authorization, and their success depends on host policy and capabilities.
 
 ### Snap Store work
 
@@ -131,9 +146,41 @@ running htop
 
 ----
 
+## Project Story
+
+### Inspiration
+
+System monitors show process names and resource numbers, but that information can be hard to interpret. I wanted to make background activity easier to understand and help distinguish ordinary processes from processes that may need attention.
+
+### What it does
+
+Sys Sweep is a Linux and Windows process-monitoring dashboard. Its Rust daemon samples local process and system data, while the dashboard organizes processes by health and category and displays resource use in cards and charts. It includes search, filters, process details, and a simulated demo mode.
+
+For real processes, the app offers confirmed actions such as termination and an experimental Linux network-isolation flow. Demo mode simulates those interactions without creating or changing host processes.
+
+### How I built it
+
+I built the monitoring daemon in Rust using `sysinfo`, with a local HTTP API that serves snapshots and process events to a React dashboard. The interface uses JavaScript, HTML, CSS, and Chart.js. Kiro helped me organize requirements and implementation through project specs, steering files, and development agents. Runtime process classification is handled locally by the daemon.
+
+### Challenges
+
+A key challenge was connecting a browser interface to live operating-system process data while keeping the API local. Process actions also depend on operating-system permissions and host capabilities. Linux network isolation in particular relies on systemd and cgroup BPF support, so it needs to be tested on each supported packaging environment.
+
+### What I learned
+
+This was my first time using Kiro. I learned how to use specs and project guidance during development, and gained experience with Rust process monitoring on Linux and Windows, process metadata, browser-based dashboards, and the effect of operating-system permissions and Snap confinement on system tools. macOS support is planned for future additions.
+
+----
+
 ## What I Learnt
 
-This was my first time using Kiro. I learned to use project steering, specs, and agents to organize requirements and implementation work. I also learned more about Linux process metadata, Rust system monitoring, local web interfaces, and how operating-system permissions and confinement affect process management.
+This was my first time using Kiro. I learned to use project steering, specs, and agents to organize requirements and implementation work. I also learned more about Linux and Windows process metadata, Rust system monitoring, local web interfaces, and how operating-system permissions and confinement affect process management.
+
+---
+
+## Future Additions
+
+Add macOS process monitoring and platform-specific process actions in a later iteration. macOS is not currently a supported or tested target.
 
 ----
 

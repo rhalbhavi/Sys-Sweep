@@ -24,6 +24,12 @@ content....
 .....
 .....
 
+
+
+
+Orphan process pop-up screenshot
+<img width="813" height="767" alt="image" src="https://github.com/user-attachments/assets/aa337083-5b37-4e27-9e65-77795cc437fa" />
+
 ----
 
 ## Technology Stack

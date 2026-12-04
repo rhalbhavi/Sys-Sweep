@@ -8,13 +8,16 @@
 
 </div>
 
-> Kiro helped shape the project through its specs, steering files, and development agents. At runtime, process classification and anomaly tracking are handled locally by the Rust daemon; the app does not need a Kiro service or API.
-
 ----
 
 ## Overview
 
-Traditional system and process monitoring tools such as Windows Task Manager, Resource Monitor, Linux top and htop, and macOS Activity Monitor offer valuable detail, but their process names, counters, and technical tables can be **hard for beginners to interpret**. Sys Sweep bridges this accessibility gap with **plain-language process descriptions, health categories, visualizations, and guided explanations**, helping nontechnical users understand what is running and what may need attention without requiring them to know operating-system internals.
+Traditional system and process monitoring tools offer valuable detail, but their process names, counters, and technical tables can be **hard for beginners to interpret**. Sys Sweep bridges this gap with **plain-language process descriptions, health categories, visualizations, and guided explanations**, helping nontechnical users understand what is running and what may need attention without requiring them to know operating-system internals.
+
+<div align="center">
+  <img width="1871" height="960" alt="image" src="https://github.com/user-attachments/assets/e968593e-d7c9-4cff-8cc0-21ab9266df53" />
+</div>
+<br>
 
 Sys Sweep is a **Linux and Windows desktop process monitor with a browser-based dashboard**. A **local Rust daemon** samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs. *macOS support is planned for future work and is not implemented yet.*
 
@@ -35,6 +38,10 @@ Recognized process metadata gives context for common desktop, development, datab
 
 Use the CPU and memory charts, chart mode selector, process search, and category filters to explore the current snapshot. Process dialogs show identity and resource information and explain the available actions.
 
+<div align="center">
+  <img width="850" height=auto alt="image" src="https://github.com/user-attachments/assets/3da7f2a7-28b8-441f-bb40-8d96e15c9cc5" />
+</div>
+
 - **Kill** requests process termination after confirmation. Linux uses a termination signal; Windows uses the operating system's process termination API. Protected system and security processes cannot be killed through the dashboard.
 - **Kill all** offers a separate confirmation for related processes of the same application.
 - **Isolate** is currently Linux-only. It attempts to move a process into a temporary systemd scope with IPv4 and IPv6 network blocking. It requires host authorization and compatible systemd and cgroup BPF support; existing connections and Unix-domain sockets are not blocked.
@@ -42,6 +49,17 @@ Use the CPU and memory charts, chart mode selector, process search, and category
 - **Demo mode** uses simulated processes and outcomes so the interface can be explored without targeting real process identities.
 
 The daemon currently supports monitoring on Linux and Windows and reports when an action is unsupported or the host denies it. macOS support is future work. Review every confirmation dialog before acting on a real process.
+  
+<div align="center">
+  
+  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/85e8f131-25d4-4e71-8c20-afd03d369edb" /><br>
+  
+  <img width="480" height=auto alt="image" src="https://github.com/user-attachments/assets/ac13aa13-f4ec-498f-b3d4-7341c246f634" /><br>
+  
+  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/d8dc9b55-be89-4535-a129-a9946c9f5e3b" /><br>
+  
+  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/702d7250-3965-4134-a8ba-3ff3ad64d293" />
+</div>
 
 ### Plain-language process context
 
@@ -58,11 +76,16 @@ The Epitaphs console records monitoring observations and process-action outcomes
 
 <div align="center">
   <img width="1248" height="316" alt="image" src="https://github.com/user-attachments/assets/1acb7daa-da30-469e-af77-3b8dead4ddd0" />
+  <img width="902" height="230" alt="image" src="https://github.com/user-attachments/assets/6efc5c12-2982-4da2-9041-debb81d71fe9" />
 </div>
 
 ### Interactive demo and dashboard preferences
 
 Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan processes. It lets people explore process cards, charts, and confirmation dialogs without creating or changing host processes. The dashboard also includes light and dark themes and audio controls.
+
+<div align="center">
+  <img width="600" height=auto alt="image" src="https://github.com/user-attachments/assets/0765e93e-889f-4f49-8768-f8bc51526883" />
+</div>
 
 ----
 
@@ -173,13 +196,17 @@ On the dashboard, the daemon is disconnected by default. Click the 'CONNECT' but
 
 ## Development and Testing
 
-Initially kept Spawn process buttons for testing.
+I initially added buttons for spawning dummy processes for testing, which I later deleted.
 
-<img width="374" height="89" alt="image" src="https://github.com/user-attachments/assets/d54edcb7-d46b-4ae1-8fd0-180e6c46720e" />
+<div align="center">
+  <img width="350" height=auto alt="image" src="https://github.com/user-attachments/assets/d54edcb7-d46b-4ae1-8fd0-180e6c46720e" />
+</div>
 
-The dashboard can also be explored in Demo mode, which presents simulated process states and actions without creating or changing host processes.
+While testing the accuracy of monitoring logic, I verified the stats against my own system's process table (by running htop):
 
-Verifying against my own system's process table (by running htop):
+<div align="center">
+  <img width="440" height=auto alt="Untitled Design" src="https://github.com/user-attachments/assets/08e284c9-5e1f-446f-89ed-034ca6615e11" />
+</div>
 
 ----
 
@@ -209,7 +236,7 @@ Add macOS process monitoring and platform-specific process actions in a later it
 
 Sys Sweep brings live process information into a visual dashboard and adds context to process activity through classification, metadata, and guided actions. Building it was a way to explore how a local monitoring tool can make system behavior easier to understand while keeping operating-system actions visible and confirmation-based.
 
-It was a fun process overall
+It was a fun process overall.
 
 ----
 

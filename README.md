@@ -169,7 +169,6 @@ The dashboard can also be explored in Demo mode, which presents simulated proces
 
 Verifying against my own system's process table (by running htop):
 
-<img width="700" height=auto alt="image" src="https://github.com/user-attachments/assets/fcb355c4-6b44-4041-a172-6d1bc23ac4ae" />
 
 ----
 

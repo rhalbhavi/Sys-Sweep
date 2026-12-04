@@ -52,13 +52,13 @@ The daemon currently supports monitoring on Linux and Windows and reports when a
   
 <div align="center">
   
-  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/85e8f131-25d4-4e71-8c20-afd03d369edb" /><br>
+  <img width="440" height=auto alt="image" src="https://github.com/user-attachments/assets/85e8f131-25d4-4e71-8c20-afd03d369edb" /><br>
   
   <img width="480" height=auto alt="image" src="https://github.com/user-attachments/assets/ac13aa13-f4ec-498f-b3d4-7341c246f634" /><br>
   
-  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/d8dc9b55-be89-4535-a129-a9946c9f5e3b" /><br>
+  <img width="440" height=auto alt="image" src="https://github.com/user-attachments/assets/d8dc9b55-be89-4535-a129-a9946c9f5e3b" /><br>
   
-  <img width="460" height=auto alt="image" src="https://github.com/user-attachments/assets/702d7250-3965-4134-a8ba-3ff3ad64d293" />
+  <img width="440" height=auto alt="image" src="https://github.com/user-attachments/assets/702d7250-3965-4134-a8ba-3ff3ad64d293" />
 </div>
 
 ### Plain-language process context

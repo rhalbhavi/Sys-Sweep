@@ -4,7 +4,7 @@
 
   ## A system monitoring daemon that continuously hunts rogue processes, detects memory leaks, and identifies zombies and orphans while watching your system's health and resource usage.
 
-  Combining **real-time monitoring, Kiro-powered AI process classification and anomaly detection, resource visualization, and interactive process management**, Sys Sweep makes the invisible activity beneath your OS **visible, understandable, and actionable.**
+  Combining **real-time monitoring, Kiro-assisted development, local process classification, resource visualization, and interactive process management**, Sys Sweep makes the invisible activity beneath your OS **visible, understandable, and actionable.**
 
 </div>
 
@@ -21,7 +21,7 @@ Traditional system and process monitoring tools offer valuable detail, but their
 
 Sys Sweep is a **Linux and Windows desktop process monitor with a browser-based dashboard**. A **local Rust daemon** samples system processes and streams snapshots to the dashboard. The interface groups processes by health and category, explains recognized processes, and provides charts and process action dialogs. *macOS support is planned for future work and is not implemented yet.*
 
-Monitoring stays on the user's computer. During source runs and in the current Snap prototype, the daemon serves the browser dashboard and API at `http://127.0.0.1:8765/`, bound to loopback so they are not exposed as a public website. A production Snap will still use a local endpoint for this browser-based dashboard, but should start the daemon and open the dashboard for the user rather than requiring them to launch it manually. Process termination can affect running applications. Network isolation is currently Linux-only and depends on systemd and cgroup BPF capabilities.
+Monitoring stays on the user's computer. During source runs and in the published development-grade Snap, the daemon serves the browser dashboard and API at `http://127.0.0.1:8765/`, bound to loopback so they are not exposed as a public website. The Snap launcher starts the daemon and opens the dashboard. Process termination can affect running applications. Network isolation is Linux-only, depends on systemd and cgroup BPF capabilities, and is disabled in the strictly confined Snap build.
 
 ----
 
@@ -31,6 +31,7 @@ Monitoring stays on the user's computer. During source runs and in the current S
 
 The Rust daemon uses the shared `sysinfo` collector to sample process identity, CPU and memory use, parent relationships, and uptime on Linux and Windows. The dashboard updates live process cards and system health counts, and classifies processes into healthy, leaking, rogue, zombie, and orphan states using local rules and observed process data. It keeps anomaly cards prominent and shows up to 24 healthy process cards, ranked by resource use.
 
+Kiro helped shape how I built this feature. I used Kiro specs and steering guidance to organize monitoring requirements and anomaly-triage behavior, and development agents to refine process-catalog descriptions, user guidance, and platform-specific implementation tasks. These are development-time tools: at runtime, the Rust daemon applies local rules and reads the checked-in `daemon/process-knowledge.json` catalog. The app does not call Kiro or send process data to an AI service.
 
 Recognized process metadata gives context for common desktop, development, database, container, network, and system processes. Processes with incomplete metadata are identified as such rather than being presented as known threats.
 
@@ -93,16 +94,17 @@ Demo mode includes simulated healthy, rogue, leaking, zombie, and orphan process
 
 | Category | Technology | Role |
 | --- | --- | --- |
-| Daemon | ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white) | Process sampling, local API, classification, and process actions |
-| System data | ![sysinfo](https://img.shields.io/badge/sysinfo-process%20data-5E5E5E) | Read process and system resource information |
-| Serialization | ![Serde](https://img.shields.io/badge/Serde-serialization-2C3E50) | JSON encoding for snapshots and action responses |
-| Frontend | ![React](https://img.shields.io/badge/React-18-20232A?logo=react&logoColor=61DAFB) | Dashboard components and interaction state |
+| Daemon | ![Rust](https://img.shields.io/badge/Rust-CE5A24?logo=rust&logoColor=white) | Process sampling, local API, classification, and process actions |
+| System data | ![sysinfo](https://img.shields.io/badge/sysinfo-process%20data-0891B2) | Read process and system resource information |
+| Serialization | ![Serde](https://img.shields.io/badge/Serde-serialization-8B5CF6) | JSON encoding for snapshots and action responses |
+| Frontend | ![React](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white) | Dashboard components and interaction state |
 | Charts | ![Chart.js](https://img.shields.io/badge/Chart.js-4.4.7-FF6384?logo=chartdotjs&logoColor=white) | CPU and memory visualizations |
 | Web | ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white) ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-dashboard-F7DF1E?logo=javascript&logoColor=black) | Dashboard structure, styling, and client logic |
 | Transpilation | ![Babel](https://img.shields.io/badge/Babel-standalone-F9DC3E?logo=babel&logoColor=black) | JSX support in the current browser build |
 | Platform support | ![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black) ![Windows](https://img.shields.io/badge/Windows-supported-0078D4?logo=windows&logoColor=white) | Shared process sampling with platform-specific process handling |
-| Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-333333) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts |
-| Packaging prototype | ![Snapcraft](https://img.shields.io/badge/Snapcraft-prototype-82BEA0?logo=snapcraft&logoColor=white) | Strict-confinement packaging experiment under `snap/` |
+| Development workflow | ![Kiro](https://img.shields.io/badge/Kiro-specs%20%26%20agents-7257FF) | Development-time specs, steering, and agents for requirements, process guidance, and implementation planning; not used at runtime |
+| Linux isolation | ![systemd](https://img.shields.io/badge/systemd-network%20isolation-3D78C0) | Experimental systemd-scope IPv4/IPv6 isolation on compatible Linux hosts; unavailable in the strict Snap build |
+| Snap Store | ![Snapcraft](https://img.shields.io/badge/Snapcraft-development%20release-3A9B75?logo=snapcraft&logoColor=white) | Published strict-confinement `devel` package under `snap/` |
 
 React, Babel, Chart.js, and the dashboard fonts are bundled locally under `assets/vendor/`, so the dashboard does not need a CDN connection to render. Third-party license notices are included in `assets/vendor/THIRD_PARTY_NOTICES.md`.
 
@@ -112,30 +114,39 @@ React, Babel, Chart.js, and the dashboard fonts are bundled locally under `asset
 
 ```text
 Sys Sweep/
+├── .github/workflows/build-snap.yml # GitHub Actions Snap build workflow
 ├── .kiro/                  # Kiro agents, hooks, specs, and project steering
 ├── assets/
 │   ├── audio/              # Interface sounds and background music
-│   └── images/             # Logo, process avatars, and tombstone artwork
+│   ├── images/             # Logo, process avatars, and tombstone artwork
+│   └── vendor/             # Bundled browser libraries, fonts, and licenses
 ├── daemon/
 │   ├── Cargo.toml          # Rust package and dependencies
 │   ├── Cargo.lock          # Locked Rust dependency versions
+│   ├── process-knowledge.json # Recognized process descriptions and guidance
 │   └── src/
 │       ├── platform/       # Linux, Windows, and unsupported-platform behavior
 │       ├── classification.rs # Shared process anomaly tracking
 │       ├── main.rs         # Shared cross-platform process sampling
+│       ├── process_catalog.rs # Process metadata lookup
 │       └── server.rs       # Loopback HTTP API and Linux isolation
 ├── snap/
-│   ├── snapcraft.yaml      # Strict-confinement packaging prototype
-│   └── README.md           # Prototype build and limitation notes
+│   ├── gui/                # Snap desktop launcher and icon
+│   ├── snapcraft.yaml      # Strict-confinement Snap build and metadata
+│   ├── sys-sweep-launcher  # Starts daemon and opens dashboard
+│   └── README.md           # Snap build, installation, and limitations
 ├── app.js                  # React dashboard and client-side behavior
-├── index.html              # Dashboard entry point and browser dependencies
+├── index.html              # Dashboard entry point
 ├── styles.css              # Dashboard styling
 ├── launch-sys-sweep.sh     # Build and run the local daemon, then open dashboard
-├── Sys Sweep.desktop       # Desktop launcher entry
+├── Sys Sweep.desktop       # Source-run desktop launcher entry
+├── sys_sweep.iml           # IDE project configuration
+├── .gitignore              # Excludes local build and Snap artifacts
+├── LICENSE                 # MIT License for project source
 └── README.md               # Project guide
 ```
 
-The `.kiro/` folder is part of the hackathon project source and documents the Kiro-assisted workflow. It is development guidance, not a runtime dependency of the daemon or dashboard.
+The `.kiro/` folder contains Kiro agents, hooks, specs, and steering documents used to plan and refine development. It is not a runtime dependency. Runtime classification and process explanations use local Rust code and `daemon/process-knowledge.json`.
 
 ----
 
